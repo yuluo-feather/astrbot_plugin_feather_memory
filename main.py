@@ -16,17 +16,21 @@ from .adapters.host import (
     AstrMessageEvent,
     Context,
     Star,
+    api_admin_usernames,
     build_service,
     command_argument,
     filter,
+    group_id_from_event,
     is_private_chat,
     logger,
     platform_id_from_event,
     register,
     sender_id_from_event,
+    webui_enabled,
 )
+from .adapters.memory_service import provide_service
 from .app.chat import handle_command
-from .core.identity import build_user_key
+from .core.identity import build_group_key, build_user_key
 from .core.version import VERSION
 
 
@@ -38,6 +42,7 @@ class FeatherMemoryPlugin(Star):
         self.config = config
         self._task: asyncio.Task | None = None
         self._fatal = ""
+        self._webui = None
 
     async def initialize(self):
         logger.info(fr"""
@@ -55,6 +60,21 @@ class FeatherMemoryPlugin(Star):
             self._fatal = f"{type(exc).__name__}: {exc}"
             logger.error(f"[羽忆] 启动失败：{self._fatal}")
             return
+        if provide_service(self.context, self.service):
+            logger.info("[羽忆] 已提供插件服务 feather-memory")
+        else:
+            logger.warning("[羽忆] 插件服务 feather-memory 未注册，仅使用文件兜底")
+        try:
+            from .adapters.web_api import FeatherMemoryWebApi
+            self._webui = FeatherMemoryWebApi(
+                self.service,
+                admin_usernames=tuple(api_admin_usernames(self.config)),
+                webui_enabled=lambda: webui_enabled(self.config),
+            )
+            if self._webui.register(self.context):
+                logger.info("[羽忆] 已注册 WebUI 控制台后端 /feather_memory/v1/*")
+        except Exception as exc:
+            logger.warning(f"[羽忆] WebUI 后端注册失败：{type(exc).__name__}")
         logger.info(
             f"[羽忆] 已加载：全局={'开启' if self.service.global_enabled else '关闭'}；"
             f"数据目录={self.service.store.path.parent}；"
@@ -93,13 +113,18 @@ class FeatherMemoryPlugin(Star):
                                   sender_id_from_event(event))
         if not user_key:
             return event.plain_result("无法识别当前用户身份，羽忆没有执行任何操作。")
+        is_private = is_private_chat(event)
+        group_key = ""
+        if not is_private:
+            group_key = build_group_key(
+                platform_id_from_event(event), group_id_from_event(event))
         try:
             argument = command_argument(event)
             if not argument and text.strip():
                 argument = text.strip()
             reply = await asyncio.to_thread(
                 handle_command, self.service, user_key,
-                is_private_chat(event), argument)
+                is_private, argument, group_key)
         except Exception as exc:
             logger.error(f"[羽忆] 命令处理失败：{type(exc).__name__}: {exc}")
             reply = "羽忆暂时不可用，请稍后再试。"

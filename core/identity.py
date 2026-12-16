@@ -21,7 +21,16 @@ def build_user_key(platform_id: str, uid: str) -> str:
     return f"{platform}:{sender}" if platform else sender
 
 
+def build_group_key(platform_id: str, group_id: str) -> str:
+    """群聊作用域键；与 user_key 同一套转义规则，平台前缀 + 转义后的群 ID。"""
+    return build_user_key(platform_id, group_id)
+
+
 def user_key_hash(user_key: str) -> str:
     if not isinstance(user_key, str) or not user_key:
         raise ValueError("user_key must be a non-empty string")
     return hashlib.sha256(user_key.encode("utf-8")).hexdigest()
+
+
+def hash_binding_code(code: str) -> str:
+    return hashlib.sha256(str(code).encode("utf-8")).hexdigest()

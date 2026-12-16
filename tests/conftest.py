@@ -89,6 +89,11 @@ def _install_astrbot_stubs() -> None:
             return cls
         return decorate
 
+    def service_contract(*args, **kwargs):
+        def decorate(cls):
+            return cls
+        return decorate
+
     astrbot_mod = types.ModuleType("astrbot")
     astrbot_mod.__path__ = []
     api_mod = types.ModuleType("astrbot.api")
@@ -106,6 +111,7 @@ def _install_astrbot_stubs() -> None:
     setattr(star_mod, "Star", Star)
     setattr(star_mod, "StarTools", StarTools)
     setattr(star_mod, "register", register)
+    setattr(star_mod, "service_contract", service_contract)
 
     setattr(astrbot_mod, "api", api_mod)
     setattr(api_mod, "event", event_mod)

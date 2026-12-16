@@ -114,8 +114,8 @@ def test_min_topic_count_config():
 def test_memory_enabled_config():
     assert memory_enabled({"memory": {"enabled": True}}) is True
     assert memory_enabled({"memory": {"enabled": False}}) is False
-    assert memory_enabled({}) is False
-    assert memory_enabled(None) is False
+    assert memory_enabled({}) is True
+    assert memory_enabled(None) is True
 
 
 def test_auto_enroll_config():

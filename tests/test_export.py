@@ -1,24 +1,19 @@
 """用户导出、状态可见性与上下文质量门槛。"""
 from __future__ import annotations
 
-import json
-import re
 import sqlite3
 import sys
 from pathlib import Path
 
 import pytest
-from data.plugins.astrbot_plugin_feather_memory.app.chat import handle_command
+from data.plugins.astrbot_plugin_feather_memory.app.chat import (
+    REMOVED_TEXT,
+    handle_command,
+)
 from data.plugins.astrbot_plugin_feather_memory.app.service import MemoryService
 from data.plugins.astrbot_plugin_feather_memory.core.identity import user_key_hash
 
 USER = "aiocqhttp:123456"
-
-
-def _export_path(reply: str) -> Path:
-    match = re.search(r"文件：(.+\.json)", reply)
-    assert match is not None, reply
-    return Path(match.group(1).strip())
 
 
 def _export_rows(service, user_key: str) -> list[str]:
@@ -27,25 +22,33 @@ def _export_rows(service, user_key: str) -> list[str]:
             "SELECT filename FROM exports WHERE user_key = ?", (user_key,))]
 
 
+def _export(service, user_key: str = USER) -> tuple[Path, dict]:
+    result = service.export_data(user_key)
+    assert result is not None
+    return result
+
+
+def test_export_command_removed(service):
+    service.startup()
+    assert handle_command(service, USER, True, "导出") == REMOVED_TEXT
+
+
 def test_export_writes_required_fields_without_identifiers(service):
     service.startup()
     service.enable(USER)
     service.remember(USER, "偏好 温柔一点")
-    reply = handle_command(service, USER, True, "导出")
-    assert "1 条主动保存" in reply
-
-    path = _export_path(reply)
+    path, payload = _export(service)
     assert path.exists()
     raw = path.read_text(encoding="utf-8")
-    payload = json.loads(raw)
     assert payload["data_type"] == "feather_memory.user_export"
-    assert payload["data_version"] == 1
+    assert payload["data_version"] == 2
     assert payload["exported_at"].endswith("Z")
     assert payload["switches"] == {
         "enabled": True, "auto_history": True, "store_topic": True}
     assert payload["memories"][0]["category"] == "preference"
     assert payload["memories"][0]["category_label"] == "偏好"
     assert payload["memories"][0]["content"] == "温柔一点"
+    assert payload["tags"] == []
 
     assert USER not in raw
     assert "aiocqhttp" not in raw
@@ -58,8 +61,7 @@ def test_export_lists_topics_and_switches(service, feed, clock, make_event):
     feed.write_event(make_event("01J1", USER, topic_key="工作"))
     service.consume_pending(clock.now())
 
-    reply = handle_command(service, USER, True, "导出")
-    payload = json.loads(_export_path(reply).read_text(encoding="utf-8"))
+    _, payload = _export(service)
     assert payload["recent_topics"] == [
         {"topic": "工作", "count": 1, "last_at": payload["recent_topics"][0]["last_at"]}]
 
@@ -71,33 +73,26 @@ def test_export_contains_only_own_data(service):
     service.remember(USER, "偏好 温柔")
     service.remember("aiocqhttp:999", "偏好 别人的秘密")
 
-    reply = handle_command(service, USER, True, "导出")
-    raw = _export_path(reply).read_text(encoding="utf-8")
+    path, _ = _export(service)
+    raw = path.read_text(encoding="utf-8")
     assert "温柔" in raw
     assert "别人的秘密" not in raw
 
 
 def test_export_unknown_user(service):
     service.startup()
-    assert "还没有羽忆记录" in handle_command(service, USER, True, "导出")
-
-
-def test_export_group_chat_refused(service):
-    service.startup()
-    service.enable(USER)
-    assert handle_command(service, USER, False, "导出") != ""
-    assert "私聊" in handle_command(service, USER, False, "导出")
+    assert service.export_data(USER) is None
 
 
 def test_export_allowed_when_global_switch_off(store, feed, clock):
-    service = MemoryService(store, feed, global_enabled=False, version="0.1.0",
+    service = MemoryService(store, feed, global_enabled=False, version="0.2.0",
                             clock=clock.now)
     service.store.ensure_user(USER, clock.now())
     service.store.save_memory(USER, "preference", "温柔", "温柔", clock.now())
     service.store.set_user_flags(USER, clock.now(), enabled=1)
-    reply = handle_command(service, USER, True, "导出")
-    assert "1 条主动保存" in reply
-    assert _export_path(reply).exists()
+    path, payload = _export(service)
+    assert len(payload["memories"]) == 1
+    assert path.exists()
 
 
 def test_status_shows_context_details_and_last_consumption(
@@ -168,7 +163,7 @@ def test_min_topic_count_filters_context_but_keeps_stats(
     )
     store = SqliteStore(tmp_path / "feather_memory.sqlite3")
     store.initialize()
-    service = MemoryService(store, feed, global_enabled=True, version="0.1.0",
+    service = MemoryService(store, feed, global_enabled=True, version="0.2.0",
                             clock=clock.now, min_topic_count=2)
     service.startup()
     user = "aiocqhttp:1"
@@ -190,12 +185,12 @@ def test_clear_removes_exported_files(service):
     service.startup()
     service.enable(USER)
     service.remember(USER, "偏好 温柔")
-    path = _export_path(handle_command(service, USER, True, "导出"))
+    path, _ = _export(service)
     assert path.exists()
     assert _export_rows(service, USER) == [path.name]
 
     assert handle_command(service, USER, True, "清空").startswith("确认清空")
-    assert "已清空" in handle_command(service, USER, True, "确认")
+    assert "已清空" in handle_command(service, USER, True, "清空 确认")
     assert not path.exists()
     assert _export_rows(service, USER) == []
 
@@ -204,19 +199,18 @@ def test_clear_succeeds_when_export_file_is_missing(service):
     service.startup()
     service.enable(USER)
     service.remember(USER, "偏好 温柔")
-    path = _export_path(handle_command(service, USER, True, "导出"))
+    path, _ = _export(service)
     path.unlink()
 
     assert handle_command(service, USER, True, "清空").startswith("确认清空")
-    assert handle_command(service, USER, True, "确认").startswith("已清空")
+    assert handle_command(service, USER, True, "清空 确认").startswith("已清空")
     assert _export_rows(service, USER) == []
 
 
 def test_export_keeps_latest_five(service):
     service.startup()
     service.enable(USER)
-    paths = [_export_path(handle_command(service, USER, True, "导出"))
-             for _ in range(6)]
+    paths = [_export(service)[0] for _ in range(6)]
     assert len({path.name for path in paths}) == 6
     assert not paths[0].exists()
     assert all(path.exists() for path in paths[1:])
@@ -239,7 +233,7 @@ def test_clear_keeps_export_index_when_unlink_fails(service, monkeypatch):
     service.startup()
     service.enable(USER)
     service.remember(USER, "偏好 温柔")
-    path = _export_path(handle_command(service, USER, True, "导出"))
+    path, _ = _export(service)
 
     _fail_export_unlink(monkeypatch)
     _, failures = service.clear(USER)
@@ -257,16 +251,15 @@ def test_clear_keeps_export_index_when_unlink_fails(service, monkeypatch):
 def test_trim_keeps_export_index_when_unlink_fails(service, monkeypatch):
     service.startup()
     service.enable(USER)
-    paths = [_export_path(handle_command(service, USER, True, "导出"))
-             for _ in range(5)]
+    paths = [_export(service)[0] for _ in range(5)]
 
     _fail_export_unlink(monkeypatch)
-    newest = _export_path(handle_command(service, USER, True, "导出"))
+    newest, _ = _export(service)
     assert paths[0].exists()
     assert len(_export_rows(service, USER)) == 6
 
     monkeypatch.undo()
-    latest = _export_path(handle_command(service, USER, True, "导出"))
+    latest, _ = _export(service)
     assert not paths[0].exists()
     assert len(_export_rows(service, USER)) == 5
     assert newest.exists() and latest.exists()
@@ -276,7 +269,7 @@ def test_disable_keeps_exported_files(service):
     service.startup()
     service.enable(USER)
     service.remember(USER, "偏好 温柔")
-    path = _export_path(handle_command(service, USER, True, "导出"))
+    path, _ = _export(service)
 
     service.disable(USER)
     assert path.exists()
@@ -288,14 +281,14 @@ def test_export_is_not_truncated(service, clock):
     for index in range(205):
         service.store.save_memory(
             USER, "preference", f"记忆{index}", f"记忆{index}", clock.now())
-    exported = service.export_data(USER)
-    assert exported is not None
-    assert len(exported[1]["memories"]) == 205
+    path, payload = _export(service)
+    assert path.exists()
+    assert len(payload["memories"]) == 205
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions only")
 def test_export_file_is_owner_only(service):
     service.startup()
     service.enable(USER)
-    path = _export_path(handle_command(service, USER, True, "导出"))
+    path, _ = _export(service)
     assert (path.stat().st_mode & 0o777) == 0o600

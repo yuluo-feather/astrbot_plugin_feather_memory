@@ -37,23 +37,17 @@ def test_success_replies_add_one_flavor(service):
     replies = [
         handle_command(service, USER, True, "开启"),
         handle_command(service, USER, True, "记住 偏好 温柔"),
-        handle_command(service, USER, True, "修改 1 更温柔"),
         handle_command(service, USER, True, "忘记 1"),
-        handle_command(service, USER, True, "关闭 自动"),
-        handle_command(service, USER, True, "开启 自动"),
-        handle_command(service, USER, True, "关闭 主题"),
-        handle_command(service, USER, True, "开启 主题"),
         handle_command(service, USER, True, "关闭"),
     ]
     for reply in replies:
         assert _has_flavor(reply), reply
 
 
-def test_view_and_status_add_generic_flavor(service):
+def test_status_adds_generic_flavor(service):
     service.startup()
     service.enable(USER)
     assert _has_flavor(handle_command(service, USER, True, ""))
-    assert _has_flavor(handle_command(service, USER, True, "查看"))
     assert _has_flavor(handle_command(service, USER, True, "状态"))
 
 
@@ -83,7 +77,7 @@ def test_errors_and_usage_stay_neutral(service):
 
 
 def test_global_off_and_failed_cleanup_stay_neutral(store, feed, clock, monkeypatch):
-    service = MemoryService(store, feed, global_enabled=False, version="0.1.0",
+    service = MemoryService(store, feed, global_enabled=False, version="0.2.0",
                             clock=clock.now)
     status = handle_command(service, USER, True, "状态")
     assert "全局：未启用" in status
@@ -109,7 +103,7 @@ def test_flavor_disabled_restores_plain_text(service):
     service.flavor_enabled = False
     assert handle_command(service, USER, True, "开启") == (
         "羽忆已开启：自动历史与主题记录一并打开。"
-        "需要单独关闭时用 /羽忆 关闭 自动 或 /羽忆 关闭 主题。")
+        "单项开关可在 WebUI 设置里调整。")
     assert handle_command(service, USER, True, "记住 偏好 温柔") == "已保存 #1。"
 
 
@@ -138,12 +132,5 @@ def test_random_is_drawn_once_per_reply(service, monkeypatch):
 
     calls.clear()
     service.flavor_enabled = False
-    handle_command(service, USER, True, "记住 偏好 安静")
+    handle_command(service, USER, True, "记住 偏好 温柔一点")
     assert calls == []
-
-
-def test_revised_enable_flavors_present():
-    assert "好，本羽开始替你记着了。" in FLAVOR_POOLS["enable"]
-    assert "本子打开了，之后的事我都会记着。" in FLAVOR_POOLS["enable"]
-    assert "好，之后你私聊里的占卜，我会留意的。" in FLAVOR_POOLS["enable_auto"]
-    assert "自动历史开了，本羽开始记着了。" in FLAVOR_POOLS["enable_auto"]

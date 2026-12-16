@@ -27,12 +27,15 @@ from ..adapters.memory_feed import (
 from ..adapters.sqlite_store import SqliteStore
 from ..core.contracts import (
     ALLOWED_EVENT_KINDS,
+    ALLOWED_SCOPES,
     AUTH_TTL_DAYS,
     CONTEXT_TTL_DAYS,
     LEASE_REFRESH_SECONDS,
     LEASE_TTL_SECONDS,
+    SERVICE_EVENT_KINDS,
     SOURCE,
     Auth,
+    Card,
     ContractError,
     Lease,
     MemoryContext,
@@ -40,16 +43,28 @@ from ..core.contracts import (
     ReadingEvent,
 )
 from ..core.export import build_export
-from ..core.identity import user_key_hash
+from ..core.identity import escape_identity_part, hash_binding_code, user_key_hash
 from ..core.ids import new_ulid
-from ..core.merge import EXPLICIT_LIMIT, ExplicitEntry, TopicStat, compose_context
+from ..core.merge import (
+    EXPLICIT_LIMIT,
+    DailyTagEntry,
+    ExplicitEntry,
+    TopicStat,
+    compose_context,
+)
 from ..core.timeutil import add_days, add_seconds, format_ts, now_utc, parse_ts
+from ..core.topics import TOPIC_KEYS
 
 MAX_MEMORY_CHARS = 160
 CLEAR_CONFIRM_SECONDS = 60
 CLEANUP_INTERVAL_SECONDS = 3600
 AUTH_REFRESH_INTERVAL_SECONDS = 86400
 EXPORT_KEEP_COUNT = 5
+BINDING_CODE_TTL_SECONDS = 600
+DAILY_TAG_KEY = "daily_fortune"
+DAILY_TAG_LABEL = "今日牌运"
+DAILY_VALUE_MAX_CHARS = 120
+DAILY_MAX_HORIZON_SECONDS = 48 * 3600
 
 _CATEGORY_PREFIXES = (
     ("偏好", "preference"),
@@ -77,6 +92,92 @@ def parse_memory_input(raw: str) -> tuple[str, str]:
         return "preference", ""
     category, content = _split_category_prefix(text)
     return (category or "preference"), content
+
+
+def _service_str(data: dict, key: str, *, allow_empty: bool = False,
+                 limit: int = 512) -> str:
+    value = data.get(key)
+    if value is None and allow_empty:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"event.{key} must be a string")
+    if len(value) > limit:
+        raise ValueError(f"event.{key} is too long")
+    if not allow_empty and not value.strip():
+        raise ValueError(f"event.{key} must not be empty")
+    return value
+
+
+def parse_service_event(payload: object) -> ReadingEvent:
+    """解析服务通道事件；失败抛 ValueError，由调用方折叠为 published=false。"""
+    if not isinstance(payload, dict):
+        raise ValueError("event must be an object")
+    platform_id = _service_str(payload, "platform_id", allow_empty=True, limit=128)
+    user_key = _service_str(payload, "user_key", limit=512)
+    if ":" in user_key:
+        prefix = user_key.split(":", 1)[0]
+        if prefix != escape_identity_part(platform_id):
+            raise ValueError("event.user_key platform does not match platform_id")
+    elif platform_id:
+        raise ValueError("event.user_key must be 'platform:id'")
+    scope = _service_str(payload, "conversation_scope", limit=16)
+    if scope not in ALLOWED_SCOPES:
+        raise ValueError(f"event.conversation_scope must be one of {ALLOWED_SCOPES}")
+    kind = _service_str(payload, "kind", limit=16)
+    if kind not in SERVICE_EVENT_KINDS:
+        raise ValueError(f"event.kind must be one of {SERVICE_EVENT_KINDS}")
+    created_at = _service_str(payload, "created_at", limit=64)
+    created_moment = parse_ts(created_at)
+    topic_key = _service_str(payload, "topic_key", allow_empty=True, limit=32)
+    if topic_key and topic_key not in TOPIC_KEYS:
+        raise ValueError("event.topic_key must be a fixed enum value")
+    cards_raw = payload.get("cards")
+    if not isinstance(cards_raw, list) or len(cards_raw) > 32:
+        raise ValueError("event.cards must be a list of at most 32 cards")
+    cards = []
+    for card in cards_raw:
+        if not isinstance(card, dict):
+            raise ValueError("event.cards entries must be objects")
+        card_id = _service_str(card, "id", limit=100)
+        upright = card.get("upright")
+        if not isinstance(upright, bool):
+            raise ValueError("event.cards[].upright must be a boolean")
+        cards.append(Card(id=card_id, upright=upright))
+    group_id = _service_str(payload, "group_id", allow_empty=True, limit=512)
+    day_key = _service_str(payload, "day_key", allow_empty=True, limit=16)
+    expires_at = _service_str(payload, "expires_at", allow_empty=True, limit=64)
+    if scope == "group":
+        if not group_id or ":" not in group_id or group_id != group_id.strip():
+            raise ValueError("group events require full group_key in group_id")
+    if kind == "daily":
+        if len(day_key) != 8 or not day_key.isdigit():
+            raise ValueError("daily events require day_key YYYYMMDD")
+        if not expires_at:
+            raise ValueError("daily events require expires_at")
+        expires_moment = parse_ts(expires_at)
+        if expires_moment <= created_moment:
+            raise ValueError("daily expires_at must be after created_at")
+        if (expires_moment - created_moment).total_seconds() > DAILY_MAX_HORIZON_SECONDS:
+            raise ValueError("daily expires_at horizon is too far")
+    spirit_line_present = payload.get("spirit_line_present", False)
+    if not isinstance(spirit_line_present, bool):
+        raise ValueError("event.spirit_line_present must be a boolean")
+    return ReadingEvent(
+        event_id=_service_str(payload, "event_id", limit=200),
+        created_at=created_at,
+        source_version=_service_str(payload, "source_version", limit=100),
+        platform_id=platform_id,
+        user_key=user_key,
+        conversation_scope=scope,
+        kind=kind,
+        spread=_service_str(payload, "spread", limit=100),
+        cards=tuple(cards),
+        topic_key=topic_key if kind != "daily" else "",
+        spirit_line_present=spirit_line_present,
+        group_id=group_id if scope == "group" else "",
+        day_key=day_key if kind == "daily" else "",
+        expires_at=expires_at if kind == "daily" else "",
+    )
 
 
 def normalize_content(content: str) -> str:
@@ -115,7 +216,9 @@ class MemoryService:
                  instance_id: str | None = None,
                  min_topic_count: int = 1,
                  auto_enroll: bool = True,
-                 flavor_enabled: bool = True):
+                 flavor_enabled: bool = True,
+                 group_enabled: bool = True,
+                 daily_tag_enabled: bool = True):
         self.store = store
         self.feed = feed
         self.global_enabled = global_enabled
@@ -123,6 +226,8 @@ class MemoryService:
         self.min_topic_count = 2 if int(min_topic_count) >= 2 else 1
         self.auto_enroll = bool(auto_enroll)
         self.flavor_enabled = bool(flavor_enabled)
+        self.group_enabled = bool(group_enabled)
+        self.daily_tag_enabled = bool(daily_tag_enabled)
         self.clock = clock
         self.log = log or logging.getLogger("feather_memory")
         self.instance_id = instance_id or new_ulid(clock())
@@ -553,6 +658,13 @@ class MemoryService:
         if self.global_enabled:
             for user in self.store.dirty_users():
                 self.rebuild_context(user["user_key"], now)
+        try:
+            removed_tags = self.store.delete_expired_tags(now)
+            if removed_tags:
+                self.log.info("清理过期标签 %d 条", removed_tags)
+            self.store.prune_binding_codes(now)
+        except Exception as exc:
+            self.log.warning("清理标签或绑定码失败：%s", exc)
         self._last_cleanup = now
         stats = self.stats()
         if stats != self._last_stats:
@@ -816,6 +928,7 @@ class MemoryService:
             suppressed = self.store.suppressed_topics(user_key)
             topics = [topic for topic in self.store.topic_stats(user_key, now)
                       if topic.topic_key not in suppressed]
+            tags = self._tags_for_export("private", user_key, now)
             payload = build_export(
                 exported_at=format_ts(now),
                 plugin_version=self.version,
@@ -824,6 +937,7 @@ class MemoryService:
                 store_topic=bool(user["store_topic"]),
                 memories=memories,
                 topics=topics,
+                tags=tags,
             )
             directory = self.store.path.parent / "exports"
             directory.mkdir(parents=True, exist_ok=True)
@@ -855,6 +969,565 @@ class MemoryService:
         self.log.info("导出：user=%s 记忆=%d 主题=%d",
                       self._tag(user_key), len(memories), len(topics))
         return path, payload
+
+    # ---- daily tags & scope contexts ----------------------------------
+
+    @staticmethod
+    def _tag_public(row: dict) -> dict:
+        return {
+            "tag_key": row["tag_key"],
+            "label": row["label"],
+            "value": row["value"],
+            "day_key": row["day_key"],
+            "expires_at": row["expires_at"],
+        }
+
+    def _tags_for_export(self, scope_type: str, scope_key: str,
+                         now: datetime) -> list[dict]:
+        if not self.daily_tag_enabled:
+            return []
+        return [self._tag_public(row)
+                for row in self.store.active_tags(scope_type, scope_key, now)]
+
+    def _daily_tag_entry(self, scope_type: str, scope_key: str,
+                         now: datetime) -> DailyTagEntry | None:
+        if not self.daily_tag_enabled:
+            return None
+        rows = self.store.active_tags(scope_type, scope_key, now,
+                                      tag_key=DAILY_TAG_KEY)
+        if not rows:
+            return None
+        row = rows[0]
+        return DailyTagEntry(
+            tag_key=row["tag_key"],
+            label=row["label"],
+            value=row["value"],
+            day_key=row["day_key"],
+            expires_at=row["expires_at"],
+        )
+
+    @staticmethod
+    def _daily_value(event: ReadingEvent) -> str:
+        cards = "、".join(
+            f"{card.id}{'正位' if card.upright else '逆位'}" for card in event.cards)
+        value = f"{event.spread}：{cards}" if cards else event.spread
+        return value[:DAILY_VALUE_MAX_CHARS]
+
+    def _compose_scope(self, scope_type: str, scope_key: str, now: datetime,
+                       *, user_key: str | None = None) -> tuple[list, str, list[dict]]:
+        owner_key = scope_key if user_key is None else user_key
+        explicit = self.store.list_memories(
+            owner_key, now, limit=EXPLICIT_LIMIT,
+            scope_type=scope_type, scope_key=scope_key)
+        stats = self.store.topic_stats(
+            owner_key, now, scope_type=scope_type, scope_key=scope_key)
+        suppressed = self.store.suppressed_topics(
+            owner_key, scope_type=scope_type, scope_key=scope_key)
+        stats = [topic for topic in stats if topic.topic_key not in suppressed
+                 and topic.count >= self.min_topic_count]
+        subject = "这位用户" if scope_type == "private" else "本群"
+        daily_tag = self._daily_tag_entry(scope_type, scope_key, now)
+        items, text = compose_context(
+            explicit, stats, subject=subject, daily_tag=daily_tag)
+        tags = self._tags_for_export(scope_type, scope_key, now)
+        return items, text, tags
+
+    # ---- plugin service methods ---------------------------------------
+
+    def service_state(self) -> dict:
+        return {
+            "version": self.version,
+            "auto_enroll": self.auto_enroll,
+            "group_enabled": self.group_enabled,
+            "daily_tag_enabled": self.daily_tag_enabled,
+        }
+
+    def _empty_user_state(self, scope: str) -> dict:
+        return {
+            "registered": False,
+            "enabled": False,
+            "auto_history": False,
+            "store_topic": False,
+            "context_valid_after": None,
+            "scope": scope,
+        }
+
+    def get_user_state_service(self, user_key: str,
+                               conversation_scope: str = "private",
+                               group_id: str | None = None) -> dict:
+        if conversation_scope == "group":
+            if not group_id:
+                return self._empty_user_state("group")
+            row = self.store.get_group_scope(group_id)
+            active = self.global_enabled and self.group_enabled
+            if row is None:
+                state = self._empty_user_state("group")
+                state["enabled"] = active
+                state["auto_history"] = active
+                state["store_topic"] = active
+                return state
+            enabled = active and bool(row["enabled"])
+            cutoff = self._context_cutoff(row)
+            return {
+                "registered": True,
+                "enabled": enabled,
+                "auto_history": enabled,
+                "store_topic": enabled,
+                "context_valid_after": cutoff or None,
+                "scope": "group",
+            }
+        user = self.store.get_user(user_key) if user_key else None
+        if user is None:
+            return self._empty_user_state("private")
+        enabled = self.global_enabled and bool(user["enabled"])
+        cutoff = self._context_cutoff(user)
+        return {
+            "registered": True,
+            "enabled": enabled,
+            "auto_history": enabled and bool(user["auto_history"]),
+            "store_topic": enabled and bool(user["store_topic"]),
+            "context_valid_after": cutoff or None,
+            "scope": "private",
+        }
+
+    @staticmethod
+    def _stale_for_cutoffs(event_moment: datetime, *cutoffs: str) -> bool:
+        for cutoff in cutoffs:
+            if not cutoff:
+                continue
+            try:
+                if event_moment <= parse_ts(cutoff):
+                    return True
+            except ValueError:
+                return True
+        return False
+
+    def _refresh_auth_if_needed(self, user_key: str, now: datetime) -> None:
+        auth = self.feed.read_auth(user_key_hash(user_key))
+        if auth is None or not auth.is_valid(now):
+            self._refresh_auth_impl(user_key, now)
+
+    def _submit_private(self, event: ReadingEvent, enrollment_notified: bool,
+                        now: datetime) -> dict:
+        user_key = event.user_key
+        user = self.store.get_user(user_key)
+        if user is None:
+            if not self.auto_enroll:
+                return {"published": False, "notice_needed": False,
+                        "reason": "auto_enroll_off"}
+            if event.kind == "daily":
+                return {"published": False, "notice_needed": False,
+                        "reason": "not_registered"}
+            if not enrollment_notified:
+                return {"published": False, "notice_needed": True,
+                        "reason": "notice_needed"}
+            enrolled = self.store.enroll_user(user_key, now)
+            user = self.store.get_user(user_key)
+            if user is None:
+                return {"published": False, "notice_needed": False,
+                        "reason": "enroll_failed"}
+            if enrolled:
+                self._refresh_auth_impl(user_key, now)
+                self.log.info("首次事件登记：user=%s", self._tag(user_key))
+        else:
+            if self._stale_for_cutoffs(
+                    parse_ts(event.created_at), user.get("cleared_at") or "",
+                    user.get("disabled_at") or ""):
+                return {"published": False, "notice_needed": False,
+                        "reason": "stale"}
+            if not user["enabled"]:
+                return {"published": False, "notice_needed": False,
+                        "reason": "disabled"}
+
+        if event.kind == "daily":
+            if not self.daily_tag_enabled:
+                return {"published": False, "notice_needed": False,
+                        "reason": "daily_disabled"}
+            if not user["auto_history"]:
+                return {"published": False, "notice_needed": False,
+                        "reason": "auto_history_off"}
+            if now >= parse_ts(event.expires_at):
+                return {"published": False, "notice_needed": False,
+                        "reason": "expired"}
+            try:
+                changed = self.store.upsert_memory_tag(
+                    "private", user_key, DAILY_TAG_KEY, event.day_key,
+                    DAILY_TAG_LABEL, self._daily_value(event),
+                    format_ts(parse_ts(event.created_at)),
+                    format_ts(parse_ts(event.expires_at)), now)
+            except Exception as exc:
+                self.log.error("写入每日标签失败：%s", type(exc).__name__)
+                return {"published": False, "notice_needed": False,
+                        "reason": "error"}
+            if changed:
+                self._refresh_auth_if_needed(user_key, now)
+                self.rebuild_context(user_key, now)
+                self.log.info("每日标签：user=%s day=%s",
+                              self._tag(user_key), event.day_key)
+            return {"published": True, "notice_needed": False,
+                    "reason": "stored" if changed else "duplicate"}
+
+        if not user["auto_history"]:
+            return {"published": False, "notice_needed": False,
+                    "reason": "auto_history_off"}
+        if event.topic_key and not user["store_topic"]:
+            event = replace(event, topic_key="")
+        result = self.store.insert_reading_guarded(event, now)
+        if result == "stale":
+            return {"published": False, "notice_needed": False,
+                    "reason": "stale"}
+        if result == "duplicate":
+            return {"published": True, "notice_needed": False,
+                    "reason": "duplicate"}
+        self.store.purge_readings(user_key, now)
+        self._refresh_auth_if_needed(user_key, now)
+        self.rebuild_context(user_key, now)
+        return {"published": True, "notice_needed": False,
+                "reason": "published"}
+
+    def _submit_group(self, event: ReadingEvent, now: datetime) -> dict:
+        group_key = event.group_id
+        if not self.group_enabled:
+            return {"published": False, "notice_needed": False,
+                    "reason": "group_disabled"}
+        row = self.store.get_group_scope(group_key)
+        if row is None:
+            row = self.store.ensure_group_scope(group_key, now)
+        if self._stale_for_cutoffs(
+                parse_ts(event.created_at), row.get("cleared_at") or "",
+                row.get("disabled_at") or ""):
+            return {"published": False, "notice_needed": False,
+                    "reason": "stale"}
+        if not row["enabled"]:
+            return {"published": False, "notice_needed": False,
+                    "reason": "group_disabled"}
+        if event.kind == "daily":
+            if not self.daily_tag_enabled:
+                return {"published": False, "notice_needed": False,
+                        "reason": "daily_disabled"}
+            if now >= parse_ts(event.expires_at):
+                return {"published": False, "notice_needed": False,
+                        "reason": "expired"}
+            try:
+                changed = self.store.upsert_memory_tag(
+                    "group", group_key, DAILY_TAG_KEY, event.day_key,
+                    DAILY_TAG_LABEL, self._daily_value(event),
+                    format_ts(parse_ts(event.created_at)),
+                    format_ts(parse_ts(event.expires_at)), now)
+            except Exception as exc:
+                self.log.error("写入群每日标签失败：%s", type(exc).__name__)
+                return {"published": False, "notice_needed": False,
+                        "reason": "error"}
+            if changed:
+                self.log.info("每日标签：group=%s day=%s",
+                              user_key_hash(group_key)[:8], event.day_key)
+            return {"published": True, "notice_needed": False,
+                    "reason": "stored" if changed else "duplicate"}
+        result = self.store.insert_group_reading_guarded(group_key, event, now)
+        if result == "stale":
+            return {"published": False, "notice_needed": False,
+                    "reason": "stale"}
+        if result == "duplicate":
+            return {"published": True, "notice_needed": False,
+                    "reason": "duplicate"}
+        self.store.purge_readings(
+            group_key, now, scope_type="group", scope_key=group_key)
+        return {"published": True, "notice_needed": False,
+                "reason": "published"}
+
+    def submit_reading_service(self, user_key: str, event: dict,
+                               enrollment_notified: bool) -> dict:
+        if not isinstance(event, dict):
+            return {"published": False, "notice_needed": False,
+                    "reason": "invalid_event"}
+        try:
+            parsed = parse_service_event(event)
+        except (ValueError, TypeError):
+            return {"published": False, "notice_needed": False,
+                    "reason": "invalid_event"}
+        if parsed.user_key != user_key:
+            return {"published": False, "notice_needed": False,
+                    "reason": "invalid_identity"}
+        if not self.global_enabled:
+            return {"published": False, "notice_needed": False,
+                    "reason": "disabled"}
+        notice = enrollment_notified if isinstance(enrollment_notified, bool) else False
+        with self._state_transition():
+            now = self.clock()
+            try:
+                if parsed.conversation_scope == "group":
+                    return self._submit_group(parsed, now)
+                return self._submit_private(parsed, notice, now)
+            except Exception as exc:
+                self.log.error("服务事件处理失败：%s", type(exc).__name__)
+                return {"published": False, "notice_needed": False,
+                        "reason": "error"}
+
+    def read_context_service(self, user_key: str,
+                             conversation_scope: str = "private",
+                             group_id: str | None = None) -> dict | None:
+        now = self.clock()
+        try:
+            if not self.global_enabled:
+                return None
+            if conversation_scope == "group":
+                if not self.group_enabled or not group_id:
+                    return None
+                row = self.store.get_group_scope(group_id)
+                if row is None or not row["enabled"]:
+                    return None
+                cutoff = self._context_cutoff(row)
+                if cutoff and now < parse_ts(cutoff):
+                    return None
+                items, text, tags = self._compose_scope(
+                    "group", group_id, now, user_key=group_id)
+                if not items or not text:
+                    return None
+                return {
+                    "text": text,
+                    "generated_at": format_ts(now),
+                    "expires_at": format_ts(add_days(now, CONTEXT_TTL_DAYS)),
+                    "revision": int(row["context_revision"]),
+                    "scope": "group",
+                    "tags": tags,
+                }
+            if conversation_scope != "private" or not user_key:
+                return None
+            user = self.store.get_user(user_key)
+            if user is None or not user["enabled"]:
+                return None
+            cutoff = self._context_cutoff(user)
+            if cutoff and now < parse_ts(cutoff):
+                return None
+            items, text, tags = self._compose_scope(
+                "private", user_key, now, user_key=user_key)
+            if not items or not text:
+                return None
+            return {
+                "text": text,
+                "generated_at": format_ts(now),
+                "expires_at": format_ts(add_days(now, CONTEXT_TTL_DAYS)),
+                "revision": int(user["context_revision"]),
+                "scope": "private",
+                "tags": tags,
+            }
+        except Exception as exc:
+            self.log.error("读取 context 失败：%s", type(exc).__name__)
+            return None
+
+    # ---- group / webui read models ------------------------------------
+
+    def group_status(self, group_key: str) -> dict:
+        now = self.clock()
+        row = self.store.get_group_scope(group_key)
+        return {
+            "global_enabled": self.global_enabled,
+            "group_enabled": self.group_enabled,
+            "daily_tag_enabled": self.daily_tag_enabled,
+            "registered": row is not None,
+            "enabled": bool(
+                self.global_enabled and self.group_enabled
+                and (row is None or row["enabled"])),
+            "memories": self.store.count_memories(
+                group_key, scope_type="group", scope_key=group_key)
+            if row is not None else 0,
+            "last_reading_at": self.store.last_reading_at(
+                group_key, scope_type="group", scope_key=group_key)
+            if row is not None else None,
+            "active_tags": len(self._tags_for_export("group", group_key, now))
+            if row is not None else 0,
+        }
+
+    def list_memories_payload(self, user_key: str,
+                              limit: int | None = None) -> list[dict]:
+        now = self.clock()
+        from ..core.categories import category_label
+        entries = self.store.list_memories(user_key, now, limit=limit)
+        return [
+            {
+                "id": entry.memory_id,
+                "category": entry.category,
+                "category_label": category_label(entry.category),
+                "content": entry.content,
+                "updated_at": entry.updated_at,
+            }
+            for entry in entries
+        ]
+
+    def get_memory_payload(self, user_key: str, memory_id: int) -> dict | None:
+        from ..core.categories import category_label
+        row = self.store.get_memory(user_key, memory_id)
+        if row is None:
+            return None
+        return {
+            "id": int(row["id"]),
+            "category": row["category"],
+            "category_label": category_label(row["category"]),
+            "content": row["content"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_topics_payload(self, user_key: str) -> list[dict]:
+        now = self.clock()
+        suppressed = self.store.suppressed_topics(user_key)
+        return [
+            {"topic": topic.topic_key, "count": topic.count,
+             "last_at": topic.last_at}
+            for topic in self.store.topic_stats(user_key, now)
+            if topic.topic_key not in suppressed
+        ]
+
+    def list_tags_payload(self, user_key: str) -> list[dict]:
+        return self._tags_for_export("private", user_key, self.clock())
+
+    def export_payload(self, user_key: str) -> dict | None:
+        now = self.clock()
+        user = self.store.get_user(user_key)
+        if user is None:
+            return build_export(
+                exported_at=format_ts(now),
+                plugin_version=self.version,
+                enabled=False,
+                auto_history=False,
+                store_topic=False,
+                memories=[],
+                topics=[],
+                tags=[],
+            )
+        memories = self.store.list_memories(user_key, now, limit=None)
+        suppressed = self.store.suppressed_topics(user_key)
+        topics = [topic for topic in self.store.topic_stats(user_key, now)
+                  if topic.topic_key not in suppressed]
+        return build_export(
+            exported_at=format_ts(now),
+            plugin_version=self.version,
+            enabled=bool(user["enabled"]),
+            auto_history=bool(user["auto_history"]),
+            store_topic=bool(user["store_topic"]),
+            memories=memories,
+            topics=topics,
+            tags=self._tags_for_export("private", user_key, now),
+        )
+
+    def update_user_settings(self, user_key: str, *,
+                             auto_history: bool | None = None,
+                             store_topic: bool | None = None) -> dict:
+        if auto_history is not None:
+            code = (self.enable_auto(user_key) if auto_history
+                    else self.disable_auto(user_key))
+            if code != "ok":
+                return {"ok": False, "code": code}
+        if store_topic is not None:
+            code = (self.enable_topic(user_key) if store_topic
+                    else self.disable_topic(user_key))
+            if code != "ok":
+                return {"ok": False, "code": code}
+        user = self.store.get_user(user_key)
+        return {
+            "ok": True,
+            "enabled": bool(user["enabled"]) if user else False,
+            "auto_history": bool(user["auto_history"]) if user else False,
+            "store_topic": bool(user["store_topic"]) if user else False,
+        }
+
+    def admin_groups_payload(self) -> list[dict]:
+        now = self.clock()
+        result = []
+        for row in self.store.all_group_scopes():
+            group_key = row["group_key"]
+            result.append({
+                "group_key": group_key,
+                "enabled": bool(row["enabled"]),
+                "cleared_at": row["cleared_at"],
+                "updated_at": row["updated_at"],
+                "memories": self.store.count_memories(
+                    group_key, scope_type="group", scope_key=group_key),
+                "topics": len(self.store.topic_stats(
+                    group_key, now, scope_type="group", scope_key=group_key)),
+                "tags": len(self._tags_for_export("group", group_key, now)),
+                "last_reading_at": self.store.last_reading_at(
+                    group_key, scope_type="group", scope_key=group_key),
+            })
+        return result
+
+    def admin_group_memories(self, group_key: str) -> list[dict]:
+        now = self.clock()
+        from ..core.categories import category_label
+        return [
+            {
+                "id": entry.memory_id,
+                "category": entry.category,
+                "category_label": category_label(entry.category),
+                "content": entry.content,
+                "updated_at": entry.updated_at,
+            }
+            for entry in self.store.list_memories(
+                group_key, now, limit=None, scope_type="group",
+                scope_key=group_key)
+        ]
+
+    def admin_group_topics(self, group_key: str) -> list[dict]:
+        now = self.clock()
+        suppressed = self.store.suppressed_topics(
+            group_key, scope_type="group", scope_key=group_key)
+        return [
+            {"topic": topic.topic_key, "count": topic.count,
+             "last_at": topic.last_at}
+            for topic in self.store.topic_stats(
+                group_key, now, scope_type="group", scope_key=group_key)
+            if topic.topic_key not in suppressed
+        ]
+
+    def admin_group_tags(self, group_key: str) -> list[dict]:
+        return self._tags_for_export("group", group_key, self.clock())
+
+    def admin_set_group_enabled(self, group_key: str, enabled: bool) -> bool:
+        now = self.clock()
+        with self._state_transition():
+            return self.store.set_group_enabled(group_key, enabled, now)
+
+    def admin_clear_group(self, group_key: str) -> bool:
+        now = self.clock()
+        with self._state_transition():
+            return self.store.clear_group_data(group_key, now)
+
+    # ---- webui identity binding ---------------------------------------
+
+    def create_binding_code(self, user_key: str) -> str:
+        now = self.clock()
+        expires = add_seconds(now, BINDING_CODE_TTL_SECONDS)
+        for _ in range(16):
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            try:
+                self.store.create_binding_code(
+                    hash_binding_code(code), user_key, now, expires)
+                return code
+            except Exception:
+                continue
+        raise RuntimeError("unable to allocate binding code")
+
+    def consume_binding_code(self, username: str, code: str) -> str:
+        if not isinstance(code, str) or len(code) != 6 or not code.isdigit():
+            return "invalid"
+        now = self.clock()
+        scope_key = self.store.consume_binding_code(hash_binding_code(code), now)
+        if scope_key is None:
+            return "invalid"
+        return self.store.bind_identity(username, scope_key, now)
+
+    def binding_status(self, username: str) -> dict:
+        row = self.store.get_binding(username)
+        if row is None:
+            return {"bound": False}
+        return {
+            "bound": True,
+            "bound_at": row["bound_at"],
+            "scope_key": row["scope_key"],
+        }
+
+    def unbind_identity(self, username: str) -> bool:
+        return self.store.unbind_identity(username)
 
     def _trim_exports(self, user_key: str, directory: Path) -> None:
         """每个用户只保留最近 EXPORT_KEEP_COUNT 份导出；失败的行留待下次重试。"""

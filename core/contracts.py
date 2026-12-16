@@ -35,6 +35,7 @@ EVENT_RETENTION_DAYS = 7
 READING_RETENTION_COUNT = 200
 READING_RETENTION_DAYS = 180
 ALLOWED_EVENT_KINDS = ("spread", "single")
+SERVICE_EVENT_KINDS = ("spread", "single", "daily")
 ALLOWED_SCOPES = ("private", "group")
 
 SOURCE = "feather_memory"
@@ -59,6 +60,15 @@ def _str(payload: dict, key: str, schema: str, *, allow_empty: bool = False) -> 
         raise ContractError(f"{schema}: field '{key}' must be a string")
     if not allow_empty and not value:
         raise ContractError(f"{schema}: field '{key}' must not be empty")
+    return value
+
+
+def _optional_str(payload: dict, key: str, schema: str) -> str:
+    if key not in payload or payload[key] is None:
+        return ""
+    value = payload[key]
+    if not isinstance(value, str):
+        raise ContractError(f"{schema}: field '{key}' must be a string")
     return value
 
 
@@ -216,9 +226,12 @@ class ReadingEvent:
     cards: tuple[Card, ...] = field(default_factory=tuple)
     topic_key: str = ""
     spirit_line_present: bool = False
+    group_id: str = ""
+    day_key: str = ""
+    expires_at: str = ""
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "schema": SCHEMA_EVENT,
             "event_id": self.event_id,
             "created_at": self.created_at,
@@ -232,6 +245,13 @@ class ReadingEvent:
             "topic_key": self.topic_key,
             "spirit_line_present": self.spirit_line_present,
         }
+        if self.group_id:
+            payload["group_id"] = self.group_id
+        if self.day_key:
+            payload["day_key"] = self.day_key
+        if self.expires_at:
+            payload["expires_at"] = self.expires_at
+        return payload
 
     @classmethod
     def parse(cls, payload: object) -> "ReadingEvent":
@@ -266,6 +286,9 @@ class ReadingEvent:
             cards=cards,
             topic_key=topic_key,
             spirit_line_present=_bool(data, "spirit_line_present", SCHEMA_EVENT),
+            group_id=_optional_str(data, "group_id", SCHEMA_EVENT),
+            day_key=_optional_str(data, "day_key", SCHEMA_EVENT),
+            expires_at=_optional_str(data, "expires_at", SCHEMA_EVENT),
         )
 
 

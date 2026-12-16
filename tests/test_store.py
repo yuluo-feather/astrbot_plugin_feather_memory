@@ -19,8 +19,12 @@ def _count(store, table: str) -> int:
 
 def test_initialize_sets_user_version_and_is_idempotent(store):
     with sqlite3.connect(store.path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert {"group_scopes", "memory_tags", "webui_identity_bindings",
+                "webui_binding_codes"} <= tables
     store.initialize()
 
 
@@ -42,7 +46,7 @@ def test_migrates_v1_users_table(tmp_path):
     with sqlite3.connect(path) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
         assert "disabled_at" in columns
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_unsupported_user_version_rejected(tmp_path):
@@ -52,7 +56,7 @@ def test_unsupported_user_version_rejected(tmp_path):
 
     path = tmp_path / "future.sqlite3"
     with sqlite3.connect(path) as conn:
-        conn.execute("PRAGMA user_version = 4")
+        conn.execute("PRAGMA user_version = 5")
     with pytest.raises(RuntimeError):
         SqliteStore(path).initialize()
 
@@ -67,7 +71,7 @@ def test_migrates_v2_adds_exports_table(tmp_path):
         conn.execute("PRAGMA user_version = 2")
     SqliteStore(path).initialize()
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         tables = {row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "exports" in tables
@@ -300,3 +304,122 @@ def test_bump_revision_marks_dirty(store, clock):
     assert row["context_dirty"] == 1
     store.set_context_dirty(user, False, clock.now())
     assert store.get_user(user)["context_dirty"] == 0
+
+
+def test_migrates_v3_data_to_private_scope_and_keeps_tables(tmp_path):
+    from data.plugins.astrbot_plugin_feather_memory.adapters.sqlite_store import (
+        SqliteStore,
+    )
+
+    path = tmp_path / "v3.sqlite3"
+    now = "2026-11-21T12:00:00Z"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            "CREATE TABLE users (user_key TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0,"
+            " auto_history INTEGER NOT NULL DEFAULT 0, store_topic INTEGER NOT NULL DEFAULT 0,"
+            " context_revision INTEGER NOT NULL DEFAULT 0, context_dirty INTEGER NOT NULL DEFAULT 0,"
+            " cleared_at TEXT NOT NULL DEFAULT '', disabled_at TEXT NOT NULL DEFAULT '',"
+            " created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
+            "CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT, user_key TEXT NOT NULL,"
+            " category TEXT NOT NULL, content TEXT NOT NULL, normalized_content TEXT NOT NULL,"
+            " visibility TEXT NOT NULL DEFAULT 'private', created_at TEXT NOT NULL,"
+            " updated_at TEXT NOT NULL, expires_at TEXT);"
+            "CREATE UNIQUE INDEX uq_memories_dedupe"
+            " ON memories(user_key, category, normalized_content);"
+            "CREATE INDEX idx_memories_owner ON memories(user_key, updated_at DESC);"
+            "CREATE TABLE readings (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " event_id TEXT NOT NULL UNIQUE, user_key TEXT NOT NULL, created_at TEXT NOT NULL,"
+            " kind TEXT NOT NULL, spread TEXT NOT NULL, cards_json TEXT NOT NULL,"
+            " topic_key TEXT NOT NULL DEFAULT '',"
+            " conversation_scope TEXT NOT NULL DEFAULT 'private');"
+            "CREATE INDEX idx_readings_user_time ON readings(user_key, created_at DESC);"
+            "CREATE TABLE suppressed_topics (user_key TEXT NOT NULL, topic_key TEXT NOT NULL,"
+            " created_at TEXT NOT NULL, PRIMARY KEY (user_key, topic_key));"
+        )
+        conn.execute(
+            "INSERT INTO users(user_key, enabled, auto_history, store_topic,"
+            " created_at, updated_at) VALUES(?,1,1,1,?,?)",
+            ("aiocqhttp:1", now, now))
+        conn.execute(
+            "INSERT INTO memories(user_key, category, content, normalized_content,"
+            " created_at, updated_at) VALUES(?,?,?,?,?,?)",
+            ("aiocqhttp:1", "preference", "喜欢温柔", "喜欢温柔", now, now))
+        conn.execute(
+            "INSERT INTO readings(event_id, user_key, created_at, kind, spread,"
+            " cards_json, topic_key, conversation_scope) VALUES(?,?,?,?,?,?,?,?)",
+            ("01JOLD", "aiocqhttp:1", now, "spread", "羽时三刻", "[]", "工作",
+             "private"))
+        conn.execute(
+            "INSERT INTO suppressed_topics(user_key, topic_key, created_at)"
+            " VALUES(?,?,?)", ("aiocqhttp:1", "健康", now))
+        conn.execute("PRAGMA user_version = 3")
+
+    store = SqliteStore(path)
+    store.initialize()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        row = conn.execute(
+            "SELECT scope_type, scope_key FROM memories WHERE user_key = ?",
+            ("aiocqhttp:1",)).fetchone()
+        assert row == ("private", "aiocqhttp:1")
+        row = conn.execute(
+            "SELECT scope_type, scope_key FROM readings WHERE event_id = ?",
+            ("01JOLD",)).fetchone()
+        assert row == ("private", "aiocqhttp:1")
+        row = conn.execute(
+            "SELECT scope_type, scope_key FROM suppressed_topics").fetchone()
+        assert row == ("private", "aiocqhttp:1")
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert {"group_scopes", "memory_tags", "webui_identity_bindings",
+                "webui_binding_codes"} <= tables
+
+    from datetime import datetime, timezone
+    moment = datetime(2026, 11, 21, 12, 0, 0, tzinfo=timezone.utc)
+    assert store.count_memories("aiocqhttp:1") == 1
+    assert store.count_memories("aiocqhttp:1", scope_type="group",
+                                scope_key="aiocqhttp:g1") == 0
+    assert store.topic_stats("aiocqhttp:1", moment)[0].topic_key == "工作"
+    assert store.suppressed_topics("aiocqhttp:1") == {"健康"}
+
+
+def test_memory_scope_dedupe_is_per_scope(store, clock):
+    first = store.save_memory_for_scope(
+        "private", "aiocqhttp:1", "preference", "喜欢猫", "喜欢猫", clock.now())
+    second = store.save_memory_for_scope(
+        "group", "aiocqhttp:g1", "preference", "喜欢猫", "喜欢猫", clock.now())
+    assert first != second
+    assert store.count_memories("aiocqhttp:1") == 1
+    assert store.count_memories(
+        "aiocqhttp:1", scope_type="group", scope_key="aiocqhttp:g1") == 1
+
+
+def test_memory_tags_unique_per_day_and_expiry(store, clock):
+    now = clock.now()
+    assert store.upsert_memory_tag(
+        "private", "aiocqhttp:1", "daily_fortune", "20261121", "今日牌运",
+        "羽时三刻：宝剑三正位", "2026-11-21T11:00:00Z",
+        "2026-11-21T16:00:00Z", now) is True
+    assert store.upsert_memory_tag(
+        "private", "aiocqhttp:1", "daily_fortune", "20261121", "今日牌运",
+        "羽时三刻：宝剑三正位", "2026-11-21T11:00:00Z",
+        "2026-11-21T16:00:00Z", now) is False
+    assert len(store.active_tags("private", "aiocqhttp:1", now)) == 1
+    future = now + timedelta(hours=4)
+    assert store.active_tags("private", "aiocqhttp:1", future) == []
+    assert store.delete_expired_tags(future) >= 1
+
+
+def test_binding_codes_are_one_time_and_expire(store, clock):
+    from data.plugins.astrbot_plugin_feather_memory.core.identity import (
+        hash_binding_code,
+    )
+    now = clock.now()
+    store.create_binding_code(hash_binding_code("123456"), "aiocqhttp:1",
+                              now, now + timedelta(minutes=10))
+    assert store.consume_binding_code(hash_binding_code("123456"), now) == "aiocqhttp:1"
+    assert store.consume_binding_code(hash_binding_code("123456"), now) is None
+    store.create_binding_code(hash_binding_code("654321"), "aiocqhttp:1",
+                              now, now + timedelta(minutes=1))
+    assert store.consume_binding_code(
+        hash_binding_code("654321"), now + timedelta(minutes=2)) is None

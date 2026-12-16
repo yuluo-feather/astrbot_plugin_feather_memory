@@ -32,14 +32,19 @@ __all__ = [
     "PLUGIN_DESC",
     "TICK_SECONDS",
     "auto_enroll",
+    "api_admin_usernames",
     "build_service",
     "command_argument",
+    "daily_tag_enabled",
     "flavor_enabled",
+    "group_enabled",
+    "group_id_from_event",
     "is_private_chat",
     "memory_enabled",
     "min_topic_count",
     "platform_id_from_event",
     "sender_id_from_event",
+    "webui_enabled",
 ]
 
 
@@ -67,8 +72,50 @@ def memory_enabled(config: AstrBotConfig | None) -> bool:
     try:
         section = (config or {}).get("memory") or {}
     except AttributeError:
-        return False
-    return bool(section.get("enabled", False)) if isinstance(section, dict) else False
+        return True
+    if not isinstance(section, dict):
+        return True
+    return bool(section.get("enabled", True))
+
+
+def group_enabled(config: AstrBotConfig | None) -> bool:
+    return _bool_config(config, "memory", "group_enabled", True)
+
+
+def daily_tag_enabled(config: AstrBotConfig | None) -> bool:
+    return _bool_config(config, "memory", "daily_tag_enabled", True)
+
+
+def _bool_config(config: AstrBotConfig | None, section: str, key: str,
+                 default: bool) -> bool:
+    try:
+        value = (config or {}).get(section) or {}
+    except AttributeError:
+        return default
+    if not isinstance(value, dict):
+        return default
+    return bool(value.get(key, default))
+
+
+def webui_enabled(config: AstrBotConfig | None) -> bool:
+    try:
+        value = (config or {})
+    except AttributeError:
+        return True
+    if not isinstance(value, dict):
+        return True
+    return bool(value.get("webui_enabled", True))
+
+
+def api_admin_usernames(config: AstrBotConfig | None) -> list[str]:
+    try:
+        raw = (config or {}).get("api_admin_usernames", [])
+    except AttributeError:
+        return []
+    if not isinstance(raw, list):
+        return []
+    return [str(item).strip() for item in raw
+            if isinstance(item, str) and item.strip()]
 
 
 def min_topic_count(config: AstrBotConfig | None) -> int:
@@ -139,6 +186,21 @@ def is_private_chat(event: AstrMessageEvent) -> bool:
         return False
 
 
+def group_id_from_event(event: AstrMessageEvent) -> str:
+    """宿主群 ID；依次尝试 get_group_id() 与原始 message_obj.group_id。"""
+    for getter in (
+        lambda: event.get_group_id(),
+        lambda: getattr(getattr(event, "message_obj", None), "group_id", ""),
+    ):
+        try:
+            value = str(getter() or "").strip()
+        except Exception:
+            continue
+        if value:
+            return value
+    return ""
+
+
 def command_argument(event: AstrMessageEvent) -> str:
     """取 `/羽忆` 之后的完整参数串。
 
@@ -168,4 +230,6 @@ def build_service(config: AstrBotConfig | None) -> MemoryService:
         min_topic_count=min_topic_count(config),
         auto_enroll=auto_enroll(config),
         flavor_enabled=flavor_enabled(config),
+        group_enabled=group_enabled(config),
+        daily_tag_enabled=daily_tag_enabled(config),
     )

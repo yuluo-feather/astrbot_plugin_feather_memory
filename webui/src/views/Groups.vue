@@ -1,0 +1,417 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import AppIcon from "../components/AppIcon.vue";
+import { api, GroupItem, MemoryItem, TagItem, TopicItem } from "../api/feather";
+import { notify, state } from "../store";
+
+const groups = ref<GroupItem[]>([]);
+const selectedKey = ref("");
+const memories = ref<MemoryItem[]>([]);
+const topics = ref<TopicItem[]>([]);
+const tags = ref<TagItem[]>([]);
+const loading = ref(true);
+const detailLoading = ref(false);
+const busy = ref(false);
+const error = ref("");
+const clearOpen = ref(false);
+const clearTarget = ref<GroupItem | null>(null);
+
+const selected = computed(() => groups.value.find((g) => g.group_key === selectedKey.value) ?? null);
+const maxTopic = computed(() => Math.max(1, ...topics.value.map((t) => t.count)));
+
+async function loadGroups(preferKey = ""): Promise<void> {
+  loading.value = true;
+  error.value = "";
+  try {
+    groups.value = (await api.adminGroups()).items;
+    if (preferKey && groups.value.some((g) => g.group_key === preferKey)) {
+      selectedKey.value = preferKey;
+    } else if (!groups.value.some((g) => g.group_key === selectedKey.value)) {
+      selectedKey.value = groups.value[0]?.group_key ?? "";
+    }
+    if (selectedKey.value) {
+      await loadDetail(selectedKey.value);
+    } else {
+      memories.value = [];
+      topics.value = [];
+      tags.value = [];
+    }
+  } catch (err) {
+    error.value = String(err);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadDetail(key: string): Promise<void> {
+  detailLoading.value = true;
+  try {
+    const [m, t, g] = await Promise.all([
+      api.adminGroupMemories(key),
+      api.adminGroupTopics(key),
+      api.adminGroupTags(key),
+    ]);
+    memories.value = m.items;
+    topics.value = t.items;
+    tags.value = g.items;
+  } catch (err) {
+    error.value = String(err);
+  } finally {
+    detailLoading.value = false;
+  }
+}
+
+async function pick(item: GroupItem): Promise<void> {
+  selectedKey.value = item.group_key;
+  await loadDetail(item.group_key);
+}
+
+async function toggle(item: GroupItem): Promise<void> {
+  busy.value = true;
+  error.value = "";
+  try {
+    await api.adminGroupSettings(item.group_key, !item.enabled);
+    notify(!item.enabled ? "已开启该群记忆" : "已关闭该群记忆");
+    await loadGroups(item.group_key);
+  } catch (err) {
+    error.value = String(err);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function askClear(item: GroupItem): void {
+  clearTarget.value = item;
+  clearOpen.value = true;
+}
+
+async function confirmClear(): Promise<void> {
+  if (!clearTarget.value) return;
+  const target = clearTarget.value;
+  busy.value = true;
+  error.value = "";
+  try {
+    await api.adminGroupClear(target.group_key);
+    clearOpen.value = false;
+    clearTarget.value = null;
+    notify("已清理该群的群作用域数据");
+    await loadGroups(target.group_key);
+  } catch (err) {
+    error.value = String(err);
+  } finally {
+    busy.value = false;
+  }
+}
+
+onMounted(() => loadGroups());
+</script>
+
+<template>
+  <div>
+    <div class="page-heading">
+      <div>
+        <h1>群记忆 <em>群册</em></h1>
+        <p>群聊占卜按群独立归档，只展示群作用域，不展示逐人名单，也不触碰成员的个人记忆。</p>
+      </div>
+      <v-btn
+        v-if="state.capabilities?.admin"
+        variant="tonal"
+        class="refresh-button"
+        @click="loadGroups(selectedKey)"
+      >
+        <AppIcon name="refresh" :size="15" />
+        <span class="ml-1">刷新</span>
+      </v-btn>
+    </div>
+
+    <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-4" />
+    <v-alert v-if="error" type="error" variant="tonal" rounded="xl" class="mb-4" :text="error" />
+
+    <!-- 非管理员 -->
+    <v-card v-if="!state.capabilities?.admin" class="locked-card">
+      <div class="locked-art"><AppIcon name="lock" :size="30" /></div>
+      <div class="locked-title">群记忆只对管理员开放</div>
+      <p class="locked-desc">
+        在羽忆插件配置的 <code>api_admin_usernames</code> 中加入你的 Dashboard 用户名后，
+        这里会列出各个群作用域的记录与开关。普通成员可在群聊发送
+        <code>/羽忆 状态</code> 查看本群记忆是否开启。
+      </p>
+    </v-card>
+
+    <template v-else-if="!loading">
+      <div v-if="!groups.length" class="fm-empty empty-card">
+        <div class="empty-art"><AppIcon name="users" :size="26" /></div>
+        <strong>还没有群记忆</strong>
+        在群里完成一次普通占卜后，这个群会出现在这里。
+      </div>
+
+      <v-row v-else>
+        <v-col cols="12" md="5">
+          <div class="group-list">
+            <button
+              v-for="item in groups"
+              :key="item.group_key"
+              type="button"
+              class="group-item"
+              :class="{ active: item.group_key === selectedKey }"
+              @click="pick(item)"
+            >
+              <div class="group-item-top">
+                <span class="group-mark" :class="{ off: !item.enabled }">
+                  <AppIcon name="users" :size="16" />
+                </span>
+                <div class="group-key">{{ item.group_key }}</div>
+                <span class="group-state" :class="{ off: !item.enabled }">
+                  {{ item.enabled ? "已开启" : "已关闭" }}
+                </span>
+              </div>
+              <div class="group-stats">
+                <span>记忆 {{ item.memories }}</span>
+                <span>主题 {{ item.topics }}</span>
+                <span>标签 {{ item.tags }}</span>
+              </div>
+              <div class="group-foot">
+                <span>最近占卜 · {{ item.last_reading_at || "暂无" }}</span>
+                <span class="group-chevron"><AppIcon name="spark" :size="12" /></span>
+              </div>
+            </button>
+          </div>
+        </v-col>
+
+        <v-col cols="12" md="7">
+          <v-card v-if="selected" class="fm-panel detail-card">
+            <div class="detail-head">
+              <div class="detail-title-wrap">
+                <span class="detail-kicker">群作用域</span>
+                <div class="detail-key">{{ selected.group_key }}</div>
+              </div>
+              <div class="detail-actions">
+                <v-btn
+                  size="small"
+                  :variant="selected.enabled ? 'tonal' : 'flat'"
+                  :color="selected.enabled ? undefined : 'primary'"
+                  :disabled="busy"
+                  @click="toggle(selected)"
+                >
+                  {{ selected.enabled ? "关闭本群记忆" : "开启本群记忆" }}
+                </v-btn>
+                <v-btn
+                  size="small"
+                  variant="tonal"
+                  color="error"
+                  :disabled="busy"
+                  @click="askClear(selected)"
+                >
+                  <AppIcon name="trash" :size="14" />
+                  <span class="ml-1">清理</span>
+                </v-btn>
+              </div>
+            </div>
+
+            <v-progress-linear v-if="detailLoading" indeterminate color="primary" class="mb-3" />
+
+            <div class="detail-section">
+              <div class="detail-section-title">
+                <span class="section-mark plum"><AppIcon name="clock" :size="14" /></span>
+                近期主题
+                <span class="count-pill">{{ topics.length }}</span>
+              </div>
+              <div v-if="!topics.length" class="mini-empty">暂时没有群主题记录。</div>
+              <div v-for="topic in topics" :key="topic.topic" class="topic-row">
+                <span class="topic-name">{{ topic.topic }}</span>
+                <div class="fm-progress-track topic-track">
+                  <div
+                    class="fm-progress-fill"
+                    :style="{ width: `${Math.max(8, (topic.count / maxTopic) * 100)}%` }"
+                  ></div>
+                </div>
+                <span class="topic-count">{{ topic.count }} 次</span>
+              </div>
+            </div>
+
+            <div class="detail-section">
+              <div class="detail-section-title">
+                <span class="section-mark gold"><AppIcon name="tag" :size="14" /></span>
+                今日标签
+                <span class="count-pill">{{ tags.length }}</span>
+              </div>
+              <template v-if="tags.length">
+                <div v-for="tag in tags" :key="tag.tag_key + tag.day_key" class="fm-tag-ticket">
+                  <span class="tag-badge"><AppIcon name="spark" :size="15" /></span>
+                  <div>
+                    <div class="tag-label">{{ tag.label }} · {{ tag.day_key }}</div>
+                    <div class="tag-value">{{ tag.value }}</div>
+                    <div class="tag-meta">有效至 {{ tag.expires_at }}</div>
+                  </div>
+                </div>
+              </template>
+              <div v-else class="mini-empty">本群今天还没有牌语标签。</div>
+            </div>
+
+            <div class="detail-section">
+              <div class="detail-section-title">
+                <span class="section-mark sage"><AppIcon name="book" :size="14" /></span>
+                群主动记忆
+                <span class="count-pill">{{ memories.length }}</span>
+              </div>
+              <div v-if="!memories.length" class="mini-empty">群作用域目前没有主动保存的记忆。</div>
+              <div v-else class="group-memory-list">
+                <div v-for="item in memories" :key="item.id" class="group-memory-item">
+                  <span class="id-chip">#{{ item.id }} · {{ item.category_label }}</span>
+                  <span>{{ item.content }}</span>
+                </div>
+              </div>
+            </div>
+          </v-card>
+        </v-col>
+      </v-row>
+    </template>
+
+    <v-dialog v-model="clearOpen" max-width="460">
+      <v-card class="dialog-card">
+        <div class="dialog-head">
+          <span class="section-mark danger"><AppIcon name="trash" :size="16" /></span>
+          <div>
+            <div class="dialog-title">清理这个群的群记忆？</div>
+            <div class="dialog-sub">
+              会删除该群作用域的主题、标签与群主动记忆，不影响任何成员的个人记忆；不可恢复。
+            </div>
+          </div>
+        </div>
+        <div v-if="clearTarget" class="delete-preview">{{ clearTarget.group_key }}</div>
+        <div class="dialog-actions">
+          <v-btn variant="text" @click="clearOpen = false">先留着</v-btn>
+          <v-btn color="error" :loading="busy" @click="confirmClear">确认清理</v-btn>
+        </div>
+      </v-card>
+    </v-dialog>
+  </div>
+</template>
+
+<style scoped>
+.locked-card {
+  display: flex; flex-direction: column; align-items: center;
+  padding: 44px 28px; text-align: center;
+}
+.locked-art {
+  width: 64px; height: 64px;
+  display: grid; place-items: center;
+  border-radius: 22px;
+  background: var(--fm-plum-soft); color: var(--fm-plum);
+}
+.locked-title { margin-top: 16px; color: var(--fm-strong); font-size: 16px; font-weight: 700; }
+.locked-desc { max-width: 48ch; margin: 8px 0 0; color: var(--fm-muted); font-size: 12.5px; line-height: 1.8; }
+.locked-desc code {
+  padding: 1px 6px; border-radius: 6px;
+  background: var(--fm-soft-2); color: var(--fm-plum);
+}
+.empty-card { border: 1px dashed var(--fm-line-strong); border-radius: 22px; }
+.group-list { display: flex; flex-direction: column; gap: 10px; }
+.group-item {
+  width: 100%;
+  padding: 14px 15px;
+  border: 1px solid var(--fm-line);
+  border-radius: 18px;
+  background: var(--fm-card);
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: var(--fm-shadow-soft);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+.group-item:hover { border-color: var(--fm-line-strong); transform: translateY(-1px); }
+.group-item.active {
+  border-color: rgba(166, 94, 131, 0.45);
+  box-shadow: 0 12px 28px rgba(166, 94, 131, 0.12);
+  background: linear-gradient(145deg, var(--fm-card-solid), var(--fm-rose-soft));
+}
+.group-item-top { display: flex; align-items: center; gap: 9px; }
+.group-mark {
+  width: 30px; height: 30px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 10px;
+  background: var(--fm-rose-soft); color: var(--fm-rose);
+}
+.group-mark.off { background: var(--fm-soft-2); color: var(--fm-faint); }
+.group-key {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fm-strong); font-size: 12px; font-weight: 650;
+}
+.group-state {
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--fm-sage-soft); color: var(--fm-sage);
+  font-size: 10px; font-weight: 700;
+}
+.group-state.off { background: var(--fm-soft-2); color: var(--fm-muted); }
+.group-stats {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-top: 10px;
+}
+.group-stats span {
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--fm-soft);
+  color: var(--fm-muted);
+  font-size: 10.5px; font-weight: 600;
+}
+.group-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 9px;
+  color: var(--fm-faint); font-size: 10.5px;
+}
+.group-chevron { color: var(--fm-rose); }
+.detail-card { padding: 20px 20px 8px; }
+.detail-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+  padding-bottom: 15px; border-bottom: 1px dashed var(--fm-line);
+}
+.detail-kicker { color: var(--fm-rose); font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; }
+.detail-key {
+  margin-top: 3px;
+  color: var(--fm-strong); font-size: 14px; font-weight: 700;
+  word-break: break-all;
+}
+.detail-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+.detail-section { padding: 15px 0; border-bottom: 1px dashed var(--fm-line); }
+.detail-section:last-child { border-bottom: 0; }
+.detail-section-title {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 10px;
+  color: var(--fm-strong); font-size: 12.5px; font-weight: 700;
+}
+.count-pill {
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--fm-soft-2); color: var(--fm-muted);
+  font-size: 10px; font-weight: 700;
+}
+.mini-empty { color: var(--fm-muted); font-size: 11.5px; padding: 4px 0; }
+.topic-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.topic-name { width: 48px; flex: 0 0 auto; color: var(--fm-ink); font-size: 12px; font-weight: 650; }
+.topic-track { flex: 1; }
+.topic-count { width: 44px; flex: 0 0 auto; text-align: right; color: var(--fm-muted); font-size: 10.5px; }
+.group-memory-list { display: flex; flex-direction: column; gap: 6px; }
+.group-memory-item {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: var(--fm-soft);
+  font-size: 12px; color: var(--fm-ink);
+}
+.id-chip { flex: 0 0 auto; color: var(--fm-rose); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+.dialog-card { padding: 22px; }
+.dialog-head { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 16px; }
+.dialog-title { color: var(--fm-strong); font-size: 15px; font-weight: 700; }
+.dialog-sub { margin-top: 2px; color: var(--fm-muted); font-size: 11.5px; line-height: 1.6; }
+.section-mark.danger { background: rgba(178, 84, 99, 0.12); color: #b25463; }
+.delete-preview {
+  padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--fm-line); background: var(--fm-soft);
+  font-size: 12px; word-break: break-all;
+}
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+</style>

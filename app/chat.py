@@ -3,28 +3,30 @@ from __future__ import annotations
 
 import random
 
-from ..core.categories import category_label
 from ..core.timeutil import parse_ts
 from .service import MemoryService
 
 HELP_TEXT = (
     "羽忆命令：\n"
-    "/羽忆 查看记忆（也可 /羽忆 查看、/羽忆 列表 或直接 /羽忆）\n"
-    "/羽忆 导出（把本人数据写入 plugin_data，仅私聊）\n"
-    "/羽忆 记住 <内容>（可用「偏好 …」「背景 …」「目标 …」）\n"
-    "/羽忆 修改 <id> <新内容>\n"
-    "/羽忆 忘记 <id>\n"
-    "/羽忆 清空（只删已有数据，需 /羽忆 清空 确认；要停止请用 /羽忆 关闭）\n"
-    "/羽忆 开启（一次打开总开关、自动历史、主题记录）\n"
-    "/羽忆 开启 自动 | 开启 主题（单项细调）\n"
-    "/羽忆 关闭 自动 | 关闭 主题（单项关闭）\n"
-    "/羽忆 关闭（全关并清除授权、context、待处理事件）\n"
-    "/羽忆 状态\n"
+    "/羽忆 或 /羽忆 状态（查看状态摘要；群聊只显示群记忆开关，不展示正文）\n"
+    "/羽忆 记住 <内容>（私聊；可用「偏好 …」「背景 …」「目标 …」）\n"
+    "/羽忆 忘记 <id>（私聊）\n"
+    "/羽忆 清空（先发起确认，60 秒内发送 /羽忆 清空 确认 执行；私聊）\n"
+    "/羽忆 开启（私聊；打开总开关、自动历史与主题记录）\n"
+    "/羽忆 关闭（私聊或群聊；只影响发送者本人，群聊不提供参数）\n"
+    "/羽忆 绑定（私聊；生成 6 位一次性 WebUI 绑定码，10 分钟有效）\n"
+    "/羽忆 帮助\n"
+    "列表、修改、导出与单项开关请在 WebUI「羽忆·拾羽馆」完成。\n"
     "请不要保存密码、令牌或账号凭据。"
 )
 
 GLOBAL_OFF_TEXT = "羽忆未启用：请管理员在 AstrBot 插件配置里打开「羽忆 → 启用」。"
-PRIVATE_ONLY_TEXT = "羽忆的记忆查看与保存只能在私聊里进行；群聊可用 /羽忆 关闭 与 /羽忆 状态。"
+PRIVATE_ONLY_TEXT = (
+    "羽忆的该命令只能在私聊里使用；群聊可用 /羽忆 状态、"
+    "/羽忆 关闭（不带参数）与 /羽忆 帮助。")
+REMOVED_TEXT = (
+    "该命令已移除；列表、修改、导出与单项开关请在 WebUI「羽忆·拾羽馆」完成，"
+    "或发送 /羽忆 帮助 查看保留命令。")
 
 FLAVOR_POOLS = {
     "remember": (
@@ -120,33 +122,7 @@ def _clear_effect_text(service: MemoryService, user_key: str) -> str:
     return "只删除已有数据；当前未开启自动记录，之后不会继续记录；要开启请发送 /羽忆 开启。"
 
 
-def _list_text(service: MemoryService, user_key: str) -> str:
-    user = service.user_state(user_key)
-    if user is None or not user["enabled"]:
-        return ("羽忆还没开启。发送 /羽忆 开启 打开总开关；"
-                "之后可以用 /羽忆 记住 … 保存偏好。")
-
-    memories, topics = service.list_display(user_key)
-    lines = ["羽忆 · 已开启", "主动保存"]
-    if memories:
-        lines.extend(f"  #{entry.memory_id} [{category_label(entry.category)}] {entry.content}"
-                     for entry in memories)
-    else:
-        lines.append("  （还没有）")
-    lines.append("近期主题（最近 180 天）")
-    if topics:
-        lines.extend(f"  {topic.topic_key} · 最近 {topic.count} 次" for topic in topics)
-    else:
-        lines.append("  （还没有）")
-    if not user["auto_history"]:
-        lines.append("自动历史：关闭（发送 /羽忆 开启 自动）")
-    elif not user["store_topic"]:
-        lines.append("主题记录：关闭（发送 /羽忆 开启 主题）")
-    lines.append("删除：/羽忆 忘记 <id>；修改：/羽忆 修改 <id> <新内容>")
-    return _with_flavor(service, "generic", "\n".join(lines))
-
-
-def _status_text(service: MemoryService, user_key: str, is_private: bool) -> str:
+def _status_text(service: MemoryService, user_key: str) -> str:
     info = service.status(user_key)
     lines = ["羽忆状态"]
     lines.append("全局：" + ("已启用" if info["global_enabled"] else "未启用"))
@@ -158,10 +134,6 @@ def _status_text(service: MemoryService, user_key: str, is_private: bool) -> str
             f"实例 {lease.instance_id[:8]}）")
     else:
         lines.append("租约：无 / 已过期")
-
-    if not is_private:
-        lines.append("群聊内不展示个人记忆与主题。")
-        return "\n".join(lines)
 
     def _finish() -> str:
         text = "\n".join(lines)
@@ -204,6 +176,28 @@ def _status_text(service: MemoryService, user_key: str, is_private: bool) -> str
     return _finish()
 
 
+def _group_status_text(service: MemoryService, group_key: str) -> str:
+    if not group_key:
+        return "无法识别当前群身份，羽忆没有执行任何操作。"
+    info = service.group_status(group_key)
+    lines = ["羽忆状态（群聊）"]
+    lines.append("全局：" + ("已启用" if info["global_enabled"] else "未启用"))
+    if not info["global_enabled"]:
+        lines.append("群记忆：未启用")
+    elif not info["group_enabled"]:
+        lines.append("群记忆：关闭（管理员关闭了群聊记忆）")
+    elif info["registered"] and not info["enabled"]:
+        lines.append("群记忆：已关闭（管理员关闭了本群记忆）")
+    else:
+        lines.append("群记忆：已开启")
+    lines.append("今日牌运标签：" + ("开" if info["daily_tag_enabled"] else "关"))
+    if info["registered"]:
+        lines.append(f"本群主动记忆：{info['memories']} 条")
+        lines.append("最近群占卜：" + _last_reading_text(info.get("last_reading_at")))
+    lines.append("群聊不展示任何个人记忆或群记忆正文。")
+    return "\n".join(lines)
+
+
 def _append_suggestions(lines: list[str], info: dict, user: dict | None,
                         context_usable: bool) -> None:
     items: list[str] = []
@@ -212,9 +206,9 @@ def _append_suggestions(lines: list[str], info: dict, user: dict | None,
     elif not info["lease_valid"]:
         items.append("确认羽忆已启用；启动后等 5–10 秒再看租约。")
     elif user is None or not user["enabled"]:
-        items.append("发送 /羽忆 开启 打开总开关。")
+        items.append("发送 /羽忆 开启 打开总开关，或等待下一次私聊占卜自动登记。")
     elif not user["auto_history"]:
-        items.append("发送 /羽忆 开启 自动；或直接 /羽忆 开启 一键打开。")
+        items.append("自动历史已关闭；可在 WebUI 设置或发送 /羽忆 开启 恢复。")
     elif not info["auth_valid"]:
         items.append("发送 /羽忆 开启 刷新授权。")
     elif not context_usable:
@@ -228,56 +222,49 @@ def _append_suggestions(lines: list[str], info: dict, user: dict | None,
 
 
 def handle_command(service: MemoryService, user_key: str,
-                   is_private: bool, raw_text: str) -> str:
+                   is_private: bool, raw_text: str,
+                   group_key: str = "") -> str:
     text = (raw_text or "").strip()
     head, _, rest = text.partition(" ")
     sub = head.strip()
     arg = rest.strip()
 
+    removed_commands = {"查看", "查看记忆", "列表", "修改", "导出"}
+    if sub in removed_commands:
+        return REMOVED_TEXT if is_private else PRIVATE_ONLY_TEXT
+
     if not is_private:
-        if sub == "状态":
-            pass
-        elif sub == "关闭" and arg == "":
+        if sub in ("状态", ""):
+            if sub == "":
+                return PRIVATE_ONLY_TEXT
+            return _group_status_text(service, group_key)
+        if sub == "帮助":
+            return HELP_TEXT
+        if sub == "关闭" and arg == "":
             pass
         else:
             return PRIVATE_ONLY_TEXT
 
     def _close() -> str:
-        if arg == "":
-            _, failures = service.disable(user_key)
-            if failures:
-                return ("已关闭，但文件清理未完成（"
-                        + "/".join(failures)
-                        + "），已标记待重试，请稍后再试或查看日志。")
-            return _with_flavor(
-                service, "disable",
-                "已关闭羽忆：记忆上下文与待处理事件已清除，授权已标记为不可投递；"
-                "已保存的记忆仍保留，发送 /羽忆 清空 可彻底删除。")
-        if arg == "自动":
-            code = service.disable_auto(user_key)
-            if code == "missing":
-                return "当前还没有羽忆记录；发送 /羽忆 开启 可开启。"
-            if code == "auth_failed":
-                return "自动历史已关闭，但授权文件刷新失败；请重试或查看日志。"
-            return _with_flavor(service, "disable_auto",
-                                "自动历史已关闭；主题记录保持不变。")
-        if arg == "主题":
-            code = service.disable_topic(user_key)
-            if code == "missing":
-                return "当前还没有羽忆记录；发送 /羽忆 开启 可开启。"
-            if code == "auth_failed":
-                return "主题记录已关闭，但授权文件刷新失败；请重试或查看日志。"
-            return _with_flavor(service, "disable_topic",
-                                "主题记录已关闭；自动历史保持不变。")
-        return "用法：/羽忆 关闭 | 关闭 自动 | 关闭 主题。"
+        if arg != "":
+            return "用法：/羽忆 关闭（不带参数；单项开关请在 WebUI 设置）。"
+        _, failures = service.disable(user_key)
+        if failures:
+            return ("已关闭，但文件清理未完成（"
+                    + "/".join(failures)
+                    + "），已标记待重试，请稍后再试或查看日志。")
+        if not is_private:
+            return "已关闭你的个人羽忆：之后不再记录或注入你的个人记忆；群记忆不受影响。"
+        return _with_flavor(
+            service, "disable",
+            "已关闭羽忆：记忆上下文与待处理事件已清除，授权已标记为不可投递；"
+            "已保存的记忆仍保留，发送 /羽忆 清空 可彻底删除。")
 
     def _clear() -> str:
-        if sub == "确认" or arg == "确认":
+        if arg == "确认":
             failures = service.confirm_clear(user_key)
             if failures is None:
-                if sub == "确认":
-                    return "没有待确认或已过期的清空请求；发送 /羽忆 清空 重新发起。"
-                return "确认已过期，请重新发送 /羽忆 清空。"
+                return "没有待确认或已过期的清空请求；发送 /羽忆 清空 重新发起。"
             if failures:
                 return ("已清空，但文件清理未完成（"
                         + "/".join(failures)
@@ -285,41 +272,37 @@ def handle_command(service: MemoryService, user_key: str,
             return _with_flavor(
                 service, "clear",
                 "已清空你的羽忆数据。" + _clear_effect_text(service, user_key))
+        if arg != "":
+            return "用法：/羽忆 清空（随后发送 /羽忆 清空 确认 执行）。"
         service.request_clear(user_key)
         return ("确认清空你的全部羽忆数据？60 秒内发送 /羽忆 清空 确认 执行。"
                 + _clear_effect_text(service, user_key))
 
-    def _export() -> str:
-        try:
-            exported = service.export_data(user_key)
-        except OSError:
-            return "导出失败：无法写入导出文件，请查看日志后重试。"
-        if exported is None:
-            return "还没有羽忆记录可以导出；先发送 /羽忆 开启 并保存一些内容。"
-        path, payload = exported
-        return _with_flavor(
-            service, "export",
-            f"已导出你的羽忆数据：{len(payload['memories'])} 条主动保存，"
-            f"{len(payload['recent_topics'])} 个近期主题。\n"
-            f"文件：{path}\n"
-            "发送 /羽忆 清空 会一并删除导出副本；文件不含账号标识与原始占卜问题。")
+    if sub == "帮助":
+        return HELP_TEXT
 
     if not service.global_enabled:
         if sub == "状态":
-            return _status_text(service, user_key, is_private)
+            return _status_text(service, user_key)
         if sub == "关闭":
             return _close()
-        if sub in ("清空", "确认"):
+        if sub == "清空":
             return _clear()
-        if sub == "导出":
-            return _export()
         return GLOBAL_OFF_TEXT
 
-    if sub == "" or sub in ("查看", "查看记忆", "列表"):
-        return _list_text(service, user_key)
+    if sub == "" or sub == "状态":
+        return _status_text(service, user_key)
 
-    if sub == "导出":
-        return _export()
+    if sub == "绑定":
+        if arg:
+            return "用法：/羽忆 绑定（不带参数）。"
+        try:
+            code = service.create_binding_code(user_key)
+        except Exception:
+            return "绑定码生成失败，请稍后再试或查看日志。"
+        return ("一次性绑定码：" + code + "\n"
+                "10 分钟内有效，请在「羽忆·拾羽馆」总览页输入；仅可使用一次。"
+                "不要把绑定码发给别人。")
 
     if sub == "记住":
         if not arg:
@@ -336,69 +319,28 @@ def handle_command(service: MemoryService, user_key: str,
     if sub == "忘记":
         digits = arg.lstrip("#")
         if not digits.isdigit():
-            return ("用法：/羽忆 忘记 <id>（发 /羽忆 查看 看列表里的 #12，"
-                    "写 12 或 #12 都可以）。")
+            return "用法：/羽忆 忘记 <id>（编号可在「羽忆·拾羽馆」查看）。"
         memory_id = int(digits)
         if service.forget(user_key, memory_id):
             return _with_flavor(service, "forget", f"已删除 #{memory_id}。",
                                 memory_id=memory_id)
         return f"没有找到 #{memory_id}。"
 
-    if sub == "修改":
-        parts = arg.split(maxsplit=1)
-        if (len(parts) < 2 or not parts[0].lstrip("#").isdigit()
-                or not parts[1].strip()):
-            return ("用法：/羽忆 修改 <id> <新内容>。"
-                    "示例：/羽忆 修改 #12 偏好 温柔一点。")
-        memory_id = int(parts[0].lstrip("#"))
-        code, truncated = service.update_memory(user_key, memory_id, parts[1])
-        if code == "missing":
-            return f"没有找到 #{memory_id}，旧内容未改变。"
-        if code == "duplicate":
-            return "已有一条相同内容，旧内容未改变。"
-        if code == "empty":
-            return "新内容为空或没有可记录的文字，旧内容未改变。"
-        suffix = "（内容过长，已截取保存）" if truncated else ""
-        return _with_flavor(service, "modify", f"已更新 #{memory_id}{suffix}。",
-                            memory_id=memory_id)
-
-    if sub in ("清空", "确认"):
+    if sub == "清空":
         return _clear()
 
     if sub == "开启":
-        if arg == "":
-            result = service.enable(user_key)
-            if not result.get("auth_ok", True):
-                return "羽忆已开启，但授权文件写入失败；请重试或查看日志。"
-            return _with_flavor(
-                service, "enable",
-                "羽忆已开启：自动历史与主题记录一并打开。"
-                "需要单独关闭时用 /羽忆 关闭 自动 或 /羽忆 关闭 主题。")
-        if arg == "自动":
-            code = service.enable_auto(user_key)
-            if code == "not_enabled":
-                return "请先发送 /羽忆 开启。"
-            if code == "auth_failed":
-                return "自动历史已开启，但授权文件写入失败；请重试或查看日志。"
-            return _with_flavor(
-                service, "enable_auto",
-                "自动历史已开启：之后私聊的普通占卜会记入近期主题（不保存原始问题）。")
-        if arg == "主题":
-            code = service.enable_topic(user_key)
-            if code == "not_enabled":
-                return "请先发送 /羽忆 开启。"
-            if code == "auto_required":
-                return "请先发送 /羽忆 开启 自动。"
-            if code == "auth_failed":
-                return "主题记录已开启，但授权文件写入失败；请重试或查看日志。"
-            return _with_flavor(service, "enable_topic",
-                                "主题记录已开启：事件里会带上固定主题枚举。")
-        return "用法：/羽忆 开启 | 开启 自动 | 开启 主题。"
+        if arg != "":
+            return ("用法：/羽忆 开启（单项开关已移到 WebUI 设置）。")
+        result = service.enable(user_key)
+        if not result.get("auth_ok", True):
+            return "羽忆已开启，但授权文件写入失败；请重试或查看日志。"
+        return _with_flavor(
+            service, "enable",
+            "羽忆已开启：自动历史与主题记录一并打开。"
+            "单项开关可在 WebUI 设置里调整。")
 
     if sub == "关闭":
         return _close()
-
-    if sub == "状态":
-        return _status_text(service, user_key, is_private)
 
     return HELP_TEXT

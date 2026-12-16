@@ -61,15 +61,41 @@ def test_plugin_class_and_command_live_in_main() -> None:
     assert "@filter.command" in main_source
 
 
-def test_conf_schema_defaults_to_disabled() -> None:
+def test_conf_schema_defaults_enabled() -> None:
     schema = json.loads((ROOT / "_conf_schema.json").read_text("utf-8"))
-    assert schema["memory"]["items"]["enabled"]["default"] is False
+    items = schema["memory"]["items"]
+    assert items["enabled"]["default"] is True
+    assert items["group_enabled"]["default"] is True
+    assert items["daily_tag_enabled"]["default"] is True
+    assert schema["api_admin_usernames"]["default"] == []
+    assert schema["webui_enabled"]["default"] is True
 
 
 def test_entry_module_exposes_plugin() -> None:
     module = importlib.import_module(f"{PKG}.main")
     assert hasattr(module, "FeatherMemoryPlugin")
-    assert module.VERSION == "0.1.0"
+    assert module.VERSION == "0.2.0"
+
+
+def test_metadata_dependency_and_view() -> None:
+    metadata = (ROOT / "metadata.yaml").read_text("utf-8")
+    assert "astrbot_version: \">=4.30.4,<5\"" in metadata
+    assert "羽落/astrbot_plugin_star_feather: \">=0.12.0,<1\"" in metadata
+    assert "name: feather-memory" in metadata
+    assert (ROOT / "contract" / "feather-memory" / "__init__.pyi").is_file()
+    assert (ROOT / "pages" / "feather-memory" / "index.html").is_file()
+
+
+def test_service_contract_lives_in_adapters() -> None:
+    path = ROOT / "adapters" / "memory_service.py"
+    names = _imports(path)
+    assert any(name == "astrbot" or name.startswith("astrbot.") for name in names)
+    assert "service_contract" in path.read_text("utf-8")
+    for folder in ("core", "app"):
+        for candidate in (ROOT / folder).rglob("*.py"):
+            assert not any(
+                name == "astrbot" or name.startswith("astrbot.")
+                for name in _imports(candidate))
 
 
 def test_identity_is_read_from_host_event() -> None:

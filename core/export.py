@@ -5,18 +5,19 @@ from .categories import category_label
 from .merge import ExplicitEntry, TopicStat
 
 EXPORT_DATA_TYPE = "feather_memory.user_export"
-EXPORT_DATA_VERSION = 1
+EXPORT_DATA_VERSION = 2
 
 EXPORT_NOTES = (
-    "本文件只包含你自己的羽忆数据：主动保存的记忆、近期主题统计与开关状态。"
-    "不含账号标识（user_key / platform_id）、原始占卜问题或其他用户的数据。"
+    "本文件只包含你自己的羽忆数据：主动保存的记忆、近期主题统计、未过期的今日标签"
+    "与开关状态。不含账号标识（user_key / platform_id）、原始占卜问题或其他用户的数据。"
 )
 
 
 def build_export(*, exported_at: str, plugin_version: str,
                  enabled: bool, auto_history: bool, store_topic: bool,
                  memories: list[ExplicitEntry],
-                 topics: list[TopicStat]) -> dict:
+                 topics: list[TopicStat],
+                 tags: list[dict] | None = None) -> dict:
     return {
         "data_type": EXPORT_DATA_TYPE,
         "data_version": EXPORT_DATA_VERSION,
@@ -45,5 +46,6 @@ def build_export(*, exported_at: str, plugin_version: str,
             }
             for topic in topics
         ],
+        "tags": list(tags or []),
         "notes": EXPORT_NOTES,
     }

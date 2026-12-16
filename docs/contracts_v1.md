@@ -194,3 +194,11 @@ PENDING
 - 停用写 `disabled_at`；重新启用不清除，停用前产生的事件不会在重开后复活。
 - 启动与每小时维护会记录只读统计（用户 / 记忆 / 占卜 / 事件 / auth / context 数量），不设上限、不改变行为。
 - `suppressed_topics`：v1 表已建，命令留待 v2。
+
+## 10. 2026-12-17 补充：服务通道与 v1 的关系
+
+- 文件契约 v1 的四个 schema、字段与语义保持不变；v1 仍只覆盖私聊个人记忆（`conversation_scope=private`、`kind=spread|single`）。
+- 新增 AstrBot 插件服务通道 `feather-memory` 为主通道（见 `羽忆精简版试点计划书_20261217.md` §3 与 `INTERFACE.md` §2）：群聊作用域、今日牌运标签、服务侧 `read_context.tags` 只在服务通道提供。
+- 服务通道与文件通道共用同一份 SQLite v4 状态；服务通道不写 `events/` 文件，但继续维护私聊的 `lease.json` / `auth/*.json` / `context/*.json`，使服务异常时文件兜底仍可用。
+- 文件 `context` 文本仍只包含显式记忆与近期主题（≤600 字 / ≤5 条）；今日牌运标签只由服务 `read_context` 读路径按 `now < expires_at` 动态过滤并纳入返回的 `text`，不写入持久 context 文件。
+- 存储迁移到 schema v4：`memories` / `readings` / `suppressed_topics` 增加 `scope_type`、`scope_key` 并回填旧数据为 `private`；新增 `group_scopes`、`memory_tags`、`webui_identity_bindings`、`webui_binding_codes`。旧 v1 事件消费仍按 `event_id` 去重，只接受私聊 `spread|single`。
