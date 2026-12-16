@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import AppIcon from "../components/AppIcon.vue";
+import HeroGalaxy from "../components/HeroGalaxy.vue";
 import { api, BindingStatus, TagItem } from "../api/feather";
 import { loadBase, notify, state } from "../store";
 
@@ -109,13 +110,7 @@ onMounted(load);
             <div class="hero-step"><span>3</span>开始整理自己的记忆</div>
           </div>
         </div>
-        <div class="hero-art" aria-hidden="true">
-          <i class="orbit orbit-1"></i>
-          <i class="orbit orbit-2"></i>
-          <i class="orbit orbit-3"></i>
-          <span class="orbit-core"><AppIcon name="spark" :size="30" /></span>
-          <b class="orbit-dot d1"></b><b class="orbit-dot d2"></b><b class="orbit-dot d3"></b>
-        </div>
+        <HeroGalaxy />
       </section>
 
       <template v-else-if="overview">
@@ -147,13 +142,7 @@ onMounted(load);
               </v-btn>
             </div>
           </div>
-          <div class="hero-art" aria-hidden="true">
-            <i class="orbit orbit-1"></i>
-            <i class="orbit orbit-2"></i>
-            <i class="orbit orbit-3"></i>
-            <span class="orbit-core"><AppIcon name="spark" :size="30" /></span>
-            <b class="orbit-dot d1"></b><b class="orbit-dot d2"></b><b class="orbit-dot d3"></b>
-          </div>
+          <HeroGalaxy />
         </section>
 
         <!-- 统计卡 -->
@@ -373,49 +362,6 @@ onMounted(load);
 .hero-chip.on { color: var(--fm-sage); }
 .hero-chip.gold { color: var(--fm-gold); }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-.hero-art {
-  position: relative;
-  align-self: center;
-  width: 190px; height: 190px;
-  display: grid; place-items: center;
-  color: var(--fm-rose);
-}
-.hero-art .orbit {
-  position: absolute;
-  border-radius: 50%;
-  border: 1px solid rgba(166, 94, 131, 0.24);
-}
-.hero-art .orbit-1 { width: 176px; height: 176px; }
-.hero-art .orbit-2 {
-  width: 132px; height: 132px;
-  border-style: dashed;
-  border-color: rgba(109, 87, 119, 0.28);
-  transform: rotate(18deg);
-}
-.hero-art .orbit-3 {
-  width: 92px; height: 92px;
-  border-color: rgba(185, 141, 87, 0.32);
-}
-.hero-art .orbit-core {
-  position: relative; z-index: 1;
-  width: 64px; height: 64px;
-  display: grid; place-items: center;
-  border-radius: 22px;
-  background: rgba(255, 253, 251, 0.72);
-  color: var(--fm-rose);
-  box-shadow: 0 10px 24px rgba(166, 94, 131, 0.16);
-}
-.v-theme--dark .hero-art .orbit-core { background: rgba(48, 40, 56, 0.8); }
-.hero-art .orbit-dot {
-  position: absolute;
-  width: 8px; height: 8px;
-  border-radius: 50%;
-  background: var(--fm-rose);
-  box-shadow: 0 0 0 4px rgba(166, 94, 131, 0.12);
-}
-.hero-art .orbit-dot.d1 { top: 8px; left: 92px; }
-.hero-art .orbit-dot.d2 { right: 14px; bottom: 48px; background: var(--fm-gold); box-shadow: 0 0 0 4px rgba(185, 141, 87, 0.16); }
-.hero-art .orbit-dot.d3 { left: 26px; bottom: 38px; width: 6px; height: 6px; background: var(--fm-plum); }
 .stats-row { margin-top: 0; }
 .status-actions {
   display: flex; align-items: center; gap: 8px;
