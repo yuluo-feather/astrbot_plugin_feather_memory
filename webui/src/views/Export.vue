@@ -40,20 +40,49 @@ function download(): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   notify("已开始下载导出文件");
+}
+
+function copyFallback(text: string): boolean {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "-9999px";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
 }
 
 async function copyJson(): Promise<void> {
   if (!payload.value) return;
+  let ok = false;
   try {
-    await navigator.clipboard.writeText(pretty.value);
-    copied.value = true;
-    notify("已复制到剪贴板");
-    setTimeout(() => { copied.value = false; }, 1800);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(pretty.value);
+      ok = true;
+    }
   } catch {
-    notify("当前环境不允许写剪贴板，请改用下载", "error");
+    ok = false;
   }
+  if (!ok) ok = copyFallback(pretty.value);
+  if (!ok) {
+    notify("当前环境不允许写剪贴板，请改用下载", "error");
+    return;
+  }
+  copied.value = true;
+  notify("已复制到剪贴板");
+  setTimeout(() => { copied.value = false; }, 1800);
 }
 
 onMounted(load);

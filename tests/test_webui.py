@@ -397,9 +397,11 @@ def test_frontend_page_contract():
         text = source.read_text(encoding="utf-8")
         assert "v-html" not in text
         assert "innerHTML" not in text
-        # 插件页 iframe 沙箱没有 allow-modals，原生 confirm/alert 会被静默拦截。
-        assert "window.confirm" not in text
-        assert "window.alert" not in text
+        # 插件页 iframe 沙箱没有 allow-modals / allow-popups / allow-same-origin，
+        # 这些浏览器 API 会被静默拦截或抛错。
+        for forbidden in ("window.confirm", "window.alert", "window.prompt",
+                          "window.open", "target=\"_blank\""):
+            assert forbidden not in text
     router = (ROOT / "webui" / "src" / "router.ts").read_text(encoding="utf-8")
     for path in ("/overview", "/memories", "/groups", "/topics",
                  "/settings", "/export"):
@@ -410,6 +412,9 @@ def test_frontend_page_contract():
         text = source.read_text(encoding="utf-8")
         assert "localStorage" not in text
         assert "document.cookie" not in text
+        for forbidden in ("window.confirm", "window.alert", "window.prompt",
+                          "window.open"):
+            assert forbidden not in text
 
 
 def test_index_json_build_artifacts_parse():
