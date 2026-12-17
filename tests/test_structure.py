@@ -39,6 +39,22 @@ def test_core_does_not_import_outer_layers() -> None:
         assert not offending, f"{path} imports {offending}"
 
 
+def test_runtime_code_does_not_import_stdlib_logging() -> None:
+    """运行时代码只许经宿主 logger 记录，不许 import 标准库 logging。"""
+    skip_dirs = {"tests", "webui", "views", "contract",
+                 "__pycache__", ".git", ".pytest_cache",
+                 ".mypy_cache", ".ruff_cache"}
+    hits: list[str] = []
+    for path in ROOT.rglob("*.py"):
+        if any(part in skip_dirs for part in path.relative_to(ROOT).parts):
+            continue
+        names = _imports(path)
+        for name in sorted(names):
+            if name == "logging" or name.startswith("logging."):
+                hits.append(f"{path.relative_to(ROOT)}: {name}")
+    assert not hits, "运行时代码不得使用标准库 logging：" + "；".join(hits)
+
+
 def test_version_carriers_agree() -> None:
     from data.plugins.astrbot_plugin_feather_memory.core.version import VERSION
     metadata = (ROOT / "metadata.yaml").read_text("utf-8")

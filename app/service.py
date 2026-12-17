@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import secrets
 import threading
@@ -14,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from ..adapters.file_lock import LockTimeout
 from ..adapters.memory_feed import (
@@ -208,11 +207,27 @@ def prepare_memory_text(content: str) -> tuple[str, bool, bool]:
     return window, truncated, True
 
 
+class _NullLog:
+    """没有注入宿主 logger 时的静默兜底；运行时代码不依赖标准库 logging。"""
+
+    def info(self, template: str, *args: object) -> None:
+        return None
+
+    def warning(self, template: str, *args: object) -> None:
+        return None
+
+    def error(self, template: str, *args: object) -> None:
+        return None
+
+    def exception(self, template: str, *args: object) -> None:
+        return None
+
+
 class MemoryService:
     def __init__(self, store: SqliteStore, feed: MemoryFeed, *,
                  global_enabled: bool, version: str,
                  clock: Callable[[], datetime] = now_utc,
-                 log: logging.Logger | None = None,
+                 log: Any = None,
                  instance_id: str | None = None,
                  min_topic_count: int = 1,
                  auto_enroll: bool = True,
@@ -229,7 +244,7 @@ class MemoryService:
         self.group_enabled = bool(group_enabled)
         self.daily_tag_enabled = bool(daily_tag_enabled)
         self.clock = clock
-        self.log = log or logging.getLogger("feather_memory")
+        self.log = log if log is not None else _NullLog()
         self.instance_id = instance_id or new_ulid(clock())
         self.started_at = format_ts(clock())
         self._state = "new"
