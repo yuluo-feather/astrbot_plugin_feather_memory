@@ -90,12 +90,12 @@ def test_conf_schema_defaults_enabled() -> None:
 def test_entry_module_exposes_plugin() -> None:
     module = importlib.import_module(f"{PKG}.main")
     assert hasattr(module, "FeatherMemoryPlugin")
-    assert module.VERSION == "0.2.0"
+    assert module.VERSION == "0.2.1"
 
 
 def test_metadata_dependency_and_view() -> None:
     metadata = (ROOT / "metadata.yaml").read_text("utf-8")
-    assert 'version: "0.2.0"' in metadata
+    assert 'version: "0.2.1"' in metadata
     assert "category: utility" in metadata
     assert "astrbot_version: \">=4.30.4,<5\"" in metadata
     assert "羽落/astrbot_plugin_star_feather: \">=0.12.0,<1\"" in metadata
