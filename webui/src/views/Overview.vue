@@ -11,6 +11,7 @@ const code = ref("");
 const error = ref("");
 const loading = ref(true);
 const busy = ref(false);
+const unbindOpen = ref(false);
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -41,14 +42,16 @@ async function submitBind(): Promise<void> {
   }
 }
 
-async function unbind(): Promise<void> {
-  if (!window.confirm("确认解除当前 Dashboard 账号与平台身份的绑定？")) {
-    return;
-  }
+function unbind(): void {
+  unbindOpen.value = true;
+}
+
+async function confirmUnbind(): Promise<void> {
   busy.value = true;
   error.value = "";
   try {
     await api.unbind();
+    unbindOpen.value = false;
     notify("已解除绑定");
     await load();
     await loadBase();
@@ -275,6 +278,24 @@ onMounted(load);
         </v-row>
       </template>
     </template>
+
+    <v-dialog v-model="unbindOpen" max-width="460">
+      <v-card class="dialog-card">
+        <div class="dialog-head">
+          <span class="section-mark danger"><AppIcon name="shield" :size="16" /></span>
+          <div>
+            <div class="dialog-title">解除身份绑定？</div>
+            <div class="dialog-sub">
+              解除后需要重新在私聊发送 /羽忆 绑定 获取新码；已保存的记忆不会被删除。
+            </div>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <v-btn variant="text" :disabled="busy" @click="unbindOpen = false">先留着</v-btn>
+          <v-btn color="error" :loading="busy" @click="confirmUnbind">确认解除</v-btn>
+        </div>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -368,6 +389,12 @@ onMounted(load);
   margin-top: 16px; padding-top: 14px;
   border-top: 1px dashed var(--fm-line);
 }
+.dialog-card { padding: 22px; }
+.dialog-head { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 16px; }
+.dialog-title { color: var(--fm-strong); font-size: 15px; font-weight: 700; }
+.dialog-sub { margin-top: 2px; color: var(--fm-muted); font-size: 11.5px; line-height: 1.7; }
+.section-mark.danger { background: rgba(178, 84, 99, 0.12); color: #b25463; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 @media (max-width: 760px) {
   .hero-card { grid-template-columns: 1fr; padding: 24px 20px; }
   .hero-art { display: none; }

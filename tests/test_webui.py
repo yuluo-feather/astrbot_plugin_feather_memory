@@ -93,6 +93,7 @@ def test_register_registers_expected_routes(active_service):
         "/feather_memory/v1/admin/groups",
         "/feather_memory/v1/admin/groups/<group_key>/clear",
         "/feather_memory/v1/webui/binding",
+        "/feather_memory/v1/webui/binding/unbind",
         "/feather_memory/v1/ui/csrf",
         "/feather_memory/v1/ui/nonce",
     ):
@@ -143,6 +144,7 @@ def test_bind_flow_and_unbind(active_service):
         alice.api.h_unbind, body={"csrf_token": token})
     assert status == "ok"
     assert alice.call(alice.api.h_binding_status)[1]["data"]["bound"] is False
+    assert alice.call(alice.api.h_overview)[0] == 403
 
 
 def test_csrf_required_and_bound_to_username(active_service):
@@ -395,6 +397,9 @@ def test_frontend_page_contract():
         text = source.read_text(encoding="utf-8")
         assert "v-html" not in text
         assert "innerHTML" not in text
+        # 插件页 iframe 沙箱没有 allow-modals，原生 confirm/alert 会被静默拦截。
+        assert "window.confirm" not in text
+        assert "window.alert" not in text
     router = (ROOT / "webui" / "src" / "router.ts").read_text(encoding="utf-8")
     for path in ("/overview", "/memories", "/groups", "/topics",
                  "/settings", "/export"):
