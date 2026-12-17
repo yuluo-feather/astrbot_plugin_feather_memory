@@ -81,7 +81,7 @@ Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`
 3. Memory is on by default. Send `/羽忆 绑定` in private chat and enter the code in the "羽忆·拾羽馆" plugin page.
 4. Administrators should set `api_admin_usernames` to their Dashboard username to use the group memory page.
 
-**Dependencies**: no third-party Python runtime dependencies; standard library and AstrBot host APIs only. Frontend source lives in `webui/`, built assets in `pages/feather-memory/`.
+**Dependencies**: no third-party Python runtime dependencies; standard library and AstrBot host APIs only. Frontend source lives in `webui/`, built assets in `views/feather-memory/`.
 
 ## 🔐 What Is Stored
 
@@ -125,3 +125,5 @@ Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`
 ## ⭐ Support & Thanks
 
 Thanks for using Feather Memory. Please report issues on GitHub Issues.
+
+The "拾羽馆" console page skeleton and WebUI security model (binding codes, CSRF, one-time nonces, admin whitelist) are adapted from the same author's unreleased Weave Memory plugin under its AGPL-3.0 license; Feather Memory keeps only the trimmed implementation needed for its scope. Plugin layout follows the [AstrBot plugin development guide](https://docs.astrbot.app/dev/star/plugin-new.html).

@@ -42,7 +42,7 @@ def test_core_does_not_import_outer_layers() -> None:
 def test_version_carriers_agree() -> None:
     from data.plugins.astrbot_plugin_feather_memory.core.version import VERSION
     metadata = (ROOT / "metadata.yaml").read_text("utf-8")
-    assert re.search(rf"^version:\s*{re.escape(VERSION)}$", metadata, re.M)
+    assert re.search(rf'^version:\s*"?{re.escape(VERSION)}"?$', metadata, re.M)
     assert (ROOT / "changelogs" / f"v{VERSION}.md").exists()
     main_source = (ROOT / "main.py").read_text("utf-8")
     assert "@register(PLUGIN_NAME, \"羽落\", PLUGIN_DESC, VERSION)" in main_source
@@ -79,23 +79,34 @@ def test_entry_module_exposes_plugin() -> None:
 
 def test_metadata_dependency_and_view() -> None:
     metadata = (ROOT / "metadata.yaml").read_text("utf-8")
+    assert 'version: "0.2.0"' in metadata
+    assert "category: utility" in metadata
     assert "astrbot_version: \">=4.30.4,<5\"" in metadata
     assert "羽落/astrbot_plugin_star_feather: \">=0.12.0,<1\"" in metadata
     assert "name: feather-memory" in metadata
+    assert "target: plugin_page" in metadata
     assert (ROOT / "contract" / "feather-memory" / "__init__.pyi").is_file()
-    assert (ROOT / "pages" / "feather-memory" / "index.html").is_file()
+    assert (ROOT / "views" / "feather-memory" / "index.html").is_file()
 
 
-def test_service_contract_lives_in_adapters() -> None:
-    path = ROOT / "adapters" / "memory_service.py"
-    names = _imports(path)
-    assert any(name == "astrbot" or name.startswith("astrbot.") for name in names)
-    assert "service_contract" in path.read_text("utf-8")
+def test_service_contract_follows_astrbot_layout() -> None:
+    protocol_path = ROOT / "service_protocol.py"
+    assert protocol_path.is_file()
+    protocol_source = protocol_path.read_text("utf-8")
+    assert '@service_contract("feather-memory")' in protocol_source
+    assert "class FeatherMemoryService(Protocol)" in protocol_source
+    stub = (ROOT / "contract" / "feather-memory" / "__init__.pyi").read_text("utf-8")
+    assert '"""' in stub and "submit_reading" in stub
+    adapter = (ROOT / "adapters" / "memory_service.py").read_text("utf-8")
+    assert "from ..service_protocol import FeatherMemoryService" in adapter
     for folder in ("core", "app"):
         for candidate in (ROOT / folder).rglob("*.py"):
             assert not any(
                 name == "astrbot" or name.startswith("astrbot.")
                 for name in _imports(candidate))
+        for candidate in (ROOT / folder).rglob("*.py"):
+            names = _imports(candidate)
+            assert not any("service_protocol" in name for name in names)
 
 
 def test_identity_is_read_from_host_event() -> None:

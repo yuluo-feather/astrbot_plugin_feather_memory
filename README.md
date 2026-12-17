@@ -81,7 +81,7 @@
 3. 默认已开启记忆；私聊发送 `/羽忆 绑定` 获取一次性绑定码，在插件详情页「羽忆·拾羽馆」输入即可管理个人记忆。
 4. 管理员请在插件配置 `api_admin_usernames` 填入 Dashboard 用户名，群记忆页才可用；群记忆按 `平台:转义后的群 ID` 隔离显示。
 
-**依赖**：无第三方 Python 运行时依赖，只使用标准库与 AstrBot 宿主 API。前端源码在 `webui/`，构建产物在 `pages/feather-memory/`。
+**依赖**：无第三方 Python 运行时依赖，只使用标准库与 AstrBot 宿主 API。前端源码在 `webui/`，构建产物在 `views/feather-memory/`。
 
 ## 🔐 记什么、不记什么
 
@@ -125,3 +125,5 @@
 ## ⭐ 支持与致谢
 
 感谢使用羽忆。问题与建议请提交到 GitHub Issues。
+
+「拾羽馆」控制台的页面骨架与 WebUI 安全模式（绑定码、CSRF、一次性 nonce、管理员白名单）参考了同作者未发布的织忆插件，按其 AGPL-3.0 许可使用；羽忆侧只保留与自身场景相符的裁剪实现。插件结构遵循 [AstrBot 插件开发指南](https://docs.astrbot.app/dev/star/plugin-new.html)。

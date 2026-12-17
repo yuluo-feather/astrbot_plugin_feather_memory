@@ -379,7 +379,7 @@ def test_bad_inputs_validation(active_service):
 
 
 def test_frontend_page_contract():
-    page = ROOT / "pages" / "feather-memory"
+    page = ROOT / "views" / "feather-memory"
     assert (page / "index.html").is_file()
     html = (page / "index.html").read_text(encoding="utf-8")
     assert "./assets/" in html

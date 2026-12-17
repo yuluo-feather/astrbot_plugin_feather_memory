@@ -1,49 +1,18 @@
-"""羽忆插件服务契约与适配器。
+"""羽忆插件服务适配器。
 
-只有本适配层接触 AstrBot 服务 API；core/ 与 app/ 保持纯 Python。
+只有本模块接触 AstrBot 服务注册表；`core/` 与 `app/` 保持纯 Python。
+服务契约声明位于根目录 `service_protocol.py`。
 """
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Protocol
-
-from astrbot.api.star import service_contract
+from typing import Any
 
 from ..app.service import MemoryService
+from ..service_protocol import FeatherMemoryService
 
 
-@service_contract("feather-memory")
-class FeatherMemoryService(Protocol):
-    """星羽塔罗的轻量记忆扩展服务。"""
-
-    async def get_service_state(self) -> dict:
-        """返回 {"version", "auto_enroll", "group_enabled", "daily_tag_enabled"}。"""
-        ...
-
-    async def get_user_state(
-        self, user_key: str, conversation_scope: str = "private",
-        group_id: str | None = None,
-    ) -> dict:
-        """返回 {"registered", "enabled", "auto_history", "store_topic",
-        "context_valid_after", "scope"}。"""
-        ...
-
-    async def submit_reading(
-        self, user_key: str, event: dict, enrollment_notified: bool,
-    ) -> dict:
-        """返回 {"published", "notice_needed", "reason"}。"""
-        ...
-
-    async def read_context(
-        self, user_key: str, conversation_scope: str = "private",
-        group_id: str | None = None,
-    ) -> dict | None:
-        """返回 None 或 {"text", "generated_at", "expires_at", "revision",
-        "scope", "tags"}。"""
-        ...
-
-
-class FeatherMemoryServiceAdapter:
+class FeatherMemoryServiceAdapter(FeatherMemoryService):
     """把同步 MemoryService 薄封装为 async 插件服务实现。"""
 
     def __init__(self, service: MemoryService):

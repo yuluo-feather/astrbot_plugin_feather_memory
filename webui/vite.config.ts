@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [vue()],
   base: "./",
   build: {
-    outDir: "../pages/feather-memory",
+    outDir: "../views/feather-memory",
     emptyOutDir: true,
     target: "es2020",
   },
