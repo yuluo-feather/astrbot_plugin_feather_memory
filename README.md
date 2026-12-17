@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/yuluo-feather/astrbot_plugin_feather_memory/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-ffb3d9" alt="License: AGPL v3"/></a>
   <a href="https://astrbot.app"><img src="https://img.shields.io/badge/AstrBot-Plugin-ff9ecb" alt="AstrBot Plugin"/></a>
-  <img src="https://img.shields.io/badge/version-v0.2.1-f8a5c2" alt="v0.2.1"/>
+  <img src="https://img.shields.io/badge/version-v0.2.2-f8a5c2" alt="v0.2.2"/>
 </p>
 
 <p align="center">🪶 ✨ 🌸 💫 📝</p>
@@ -76,7 +76,7 @@
 
 > ⚠️ **运行环境要求**：Python 3.12+，AstrBot **4.30.4 及以上（<5）**；依赖 **星羽塔罗 0.12.0 及以上（<1）**。旧宿主请使用 0.1.x。
 
-1. 先安装并启用星羽塔罗 0.12.0+，再安装羽忆 0.2.1（羽忆在 `metadata.yaml` 声明对星羽的依赖，星羽未启用时羽忆不会加载）。
+1. 先安装并启用星羽塔罗 0.12.0+，再安装羽忆 0.2.2（羽忆在 `metadata.yaml` 声明对星羽的依赖，星羽未启用时羽忆不会加载）。
 2. 如使用显式 `plugin_set`，必须包含 `feather_memory`。
 3. 默认已开启记忆；私聊发送 `/羽忆 绑定` 获取一次性绑定码，在插件详情页「羽忆·拾羽馆」输入即可管理个人记忆。
 4. 管理员请在插件配置 `api_admin_usernames` 填入 Dashboard 用户名，群记忆页才可用；群记忆按 `平台:转义后的群 ID` 隔离显示。
@@ -103,6 +103,12 @@
 - **测试**：`python -m ruff check .`、`python -m mypy .`、`python -m pytest`；前端 `cd webui && npm run typecheck && npm run build`。
 
 ## 📜 更新记录
+
+#### v0.2.2
+
+- 修复 WebUI「解除绑定」无反应：改为页面内弹窗确认，适配插件页 iframe 沙箱。
+- 修复 WebUI 导出页「复制 JSON」在沙箱环境不可用：增加 `execCommand` 兜底并延迟释放下载 URL。
+- 新增结构测试，禁止前端使用会被插件页沙箱拦截的浏览器 API。
 
 #### v0.2.1
 
