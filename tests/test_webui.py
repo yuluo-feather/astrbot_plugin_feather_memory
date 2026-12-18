@@ -349,6 +349,9 @@ def test_admin_endpoints_fail_closed_without_whitelist(active_service):
 
     status, payload = admin.call(admin.api.h_admin_group_topics, GROUP)
     assert payload["data"]["items"][0]["topic"] == "工作"
+    for bad_key in (":12345", "aiocqhttp:", "no-platform"):
+        status, _ = admin.call(admin.api.h_admin_group_topics, bad_key)
+        assert status == 400
     status, payload = admin.call(admin.api.h_admin_group_memories, GROUP)
     assert payload["data"]["items"] == []
 

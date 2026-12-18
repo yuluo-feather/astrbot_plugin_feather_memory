@@ -40,7 +40,12 @@ from ..core.contracts import (
     ReadingEvent,
 )
 from ..core.export import build_export
-from ..core.identity import escape_identity_part, hash_binding_code, user_key_hash
+from ..core.identity import (
+    escape_identity_part,
+    hash_binding_code,
+    is_valid_group_key,
+    user_key_hash,
+)
 from ..core.ids import new_ulid
 from ..core.merge import (
     EXPLICIT_LIMIT,
@@ -143,7 +148,7 @@ def parse_service_event(payload: object) -> ReadingEvent:
     day_key = _service_str(payload, "day_key", allow_empty=True, limit=16)
     expires_at = _service_str(payload, "expires_at", allow_empty=True, limit=64)
     if scope == "group":
-        if not group_id or ":" not in group_id or group_id != group_id.strip():
+        if not is_valid_group_key(group_id):
             raise ValueError("group events require full group_key in group_id")
     if kind == "daily":
         if len(day_key) != 8 or not day_key.isdigit():

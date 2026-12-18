@@ -469,6 +469,31 @@ def test_bind_with_code_is_single_transaction(store, clock):
     assert store.get_binding("bob") is None
 
 
+def test_bind_with_code_rolls_back_code_consumption_on_binding_failure(store, clock):
+    from data.plugins.astrbot_plugin_feather_memory.core.identity import (
+        hash_binding_code,
+    )
+    now = clock.now()
+    code_hash = hash_binding_code("444444")
+    store.create_binding_code(code_hash, "aiocqhttp:1", now,
+                              now + timedelta(minutes=10))
+    with sqlite3.connect(store.path) as conn:
+        conn.execute(
+            "CREATE TRIGGER fail_bind BEFORE INSERT ON webui_identity_bindings"
+            " BEGIN SELECT RAISE(ABORT, 'boom'); END;")
+    with pytest.raises(sqlite3.IntegrityError):
+        store.bind_with_code(code_hash, "alice", now)
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("DROP TRIGGER fail_bind")
+        remaining = conn.execute(
+            "SELECT COUNT(*) FROM webui_binding_codes WHERE code_hash = ?",
+            (code_hash,)).fetchone()[0]
+    assert remaining == 1
+    assert store.get_binding("alice") is None
+    assert store.bind_with_code(code_hash, "alice", now) == "ok"
+    assert store.get_binding("alice")["scope_key"] == "aiocqhttp:1"
+
+
 def test_bind_with_code_concurrent_consume(store, clock):
     from data.plugins.astrbot_plugin_feather_memory.core.identity import (
         hash_binding_code,

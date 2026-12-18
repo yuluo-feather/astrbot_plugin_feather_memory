@@ -315,6 +315,9 @@ def test_group_event_validation(service):
     service.startup()
     missing_group = _event("01JG1", USER, scope="group")
     assert service.submit_reading_service(USER, missing_group, False)["reason"] == "invalid_event"
+    for bad_group in (":12345", "aiocqhttp:", " aiocqhttp:1"):
+        bad = _event("01JG1", USER, scope="group", group_id=bad_group)
+        assert service.submit_reading_service(USER, bad, False)["reason"] == "invalid_event"
     mismatch = _event("01JG2", OTHER, scope="private")
     assert service.submit_reading_service(USER, mismatch, True)["reason"] == "invalid_identity"
     bad_topic = _event("01JG3", USER, topic_key="随便猜的主题")

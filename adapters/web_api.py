@@ -11,6 +11,7 @@ from typing import Any
 
 from ..app.service import MemoryService
 from ..app.webui_security import WebUIError, WebUISecurity
+from ..core.identity import is_valid_group_key
 from .host import PLUGIN_NAME, logger
 
 NONCE_ACTIONS = ("me.memory.delete", "admin.group.clear")
@@ -395,7 +396,7 @@ class FeatherMemoryWebApi:
     @staticmethod
     def _group_key(group_key: str) -> str:
         key = _required_text(group_key, "group_key", limit=512)
-        if ":" not in key:
+        if not is_valid_group_key(key):
             raise WebUIError(400, "ValidationError", "group_key is invalid")
         return key
 

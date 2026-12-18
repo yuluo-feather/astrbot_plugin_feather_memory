@@ -250,8 +250,9 @@ def test_group_status_respects_global_group_switch(store, feed, clock):
 
 def test_group_status_rejects_group_key_without_platform(service):
     service.startup()
-    reply = handle_command(service, USER, False, "状态", "12345")
-    assert reply == "无法识别当前群身份，羽忆没有执行任何操作。"
+    for key in ("12345", ":12345", "aiocqhttp:", " aiocqhttp:1"):
+        reply = handle_command(service, USER, False, "状态", key)
+        assert reply == "无法识别当前群身份，羽忆没有执行任何操作。"
 
 
 def test_status_tolerates_unparseable_lease_expiry(service, monkeypatch):

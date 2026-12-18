@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 
+from ..core.identity import is_valid_group_key
 from ..core.timeutil import parse_ts
 from .service import MemoryService
 
@@ -182,7 +183,7 @@ def _status_text(service: MemoryService, user_key: str) -> str:
 
 
 def _group_status_text(service: MemoryService, group_key: str) -> str:
-    if not group_key or ":" not in group_key:
+    if not is_valid_group_key(group_key):
         return "无法识别当前群身份，羽忆没有执行任何操作。"
     info = service.group_status(group_key)
     lines = ["羽忆状态（群聊）"]

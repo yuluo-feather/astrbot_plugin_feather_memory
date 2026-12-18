@@ -26,6 +26,14 @@ def build_group_key(platform_id: str, group_id: str) -> str:
     return build_user_key(platform_id, group_id)
 
 
+def is_valid_group_key(value: str) -> bool:
+    """完整 group_key：`platform:escaped_group_id`，两段都非空且无首尾空白。"""
+    if not isinstance(value, str) or not value or value != value.strip():
+        return False
+    platform, sep, group = value.partition(":")
+    return bool(sep and platform and group)
+
+
 def user_key_hash(user_key: str) -> str:
     if not isinstance(user_key, str) or not user_key:
         raise ValueError("user_key must be a non-empty string")
