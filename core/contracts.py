@@ -36,6 +36,8 @@ READING_RETENTION_COUNT = 200
 READING_RETENTION_DAYS = 180
 ALLOWED_EVENT_KINDS = ("spread", "single")
 SERVICE_EVENT_KINDS = ("spread", "single", "daily")
+CONTEXT_ITEM_KINDS = (
+    "preference", "background", "goal", "daily_fortune", "recent_topic")
 ALLOWED_SCOPES = ("private", "group")
 
 SOURCE = "feather_memory"
@@ -304,10 +306,11 @@ class MemoryItem:
     def parse(cls, payload: object) -> "MemoryItem":
         if not isinstance(payload, dict):
             raise ContractError(f"{SCHEMA_CONTEXT}: item must be an object")
-        return cls(
-            kind=_str(payload, "kind", SCHEMA_CONTEXT),
-            text=_str(payload, "text", SCHEMA_CONTEXT),
-        )
+        kind = _str(payload, "kind", SCHEMA_CONTEXT)
+        if kind not in CONTEXT_ITEM_KINDS:
+            raise ContractError(
+                f"{SCHEMA_CONTEXT}: item kind must be one of {CONTEXT_ITEM_KINDS}")
+        return cls(kind=kind, text=_str(payload, "text", SCHEMA_CONTEXT))
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,6 +351,7 @@ class MemoryContext:
             and bool(self.text.strip())
             and len(self.text) <= CONTEXT_TEXT_MAX_CHARS
             and len(self.items) <= CONTEXT_ITEMS_MAX
+            and all(item.kind in CONTEXT_ITEM_KINDS for item in self.items)
         )
 
     @classmethod

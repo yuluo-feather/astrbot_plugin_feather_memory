@@ -248,6 +248,30 @@ def test_group_status_respects_global_group_switch(store, feed, clock):
     assert "群记忆：关闭" in status
 
 
+def test_group_status_rejects_group_key_without_platform(service):
+    service.startup()
+    reply = handle_command(service, USER, False, "状态", "12345")
+    assert reply == "无法识别当前群身份，羽忆没有执行任何操作。"
+
+
+def test_status_tolerates_unparseable_lease_expiry(service, monkeypatch):
+    from data.plugins.astrbot_plugin_feather_memory.core.contracts import Lease
+
+    service.startup()
+    info = service.status(USER)
+    info["lease_valid"] = True
+    info["lease"] = Lease(
+        instance_id="01INSTANCE0000000000000000",
+        started_at="2026-11-21T12:00:00Z",
+        refreshed_at="2026-11-21T12:00:00Z",
+        expires_at="not-a-time",
+        source="feather_memory/0.2.0",
+    )
+    monkeypatch.setattr(service, "status", lambda _user_key: info)
+    text = handle_command(service, USER, True, "状态")
+    assert "租约：有效（到期时间不可解析）" in text
+
+
 def test_bind_generates_one_time_code(service):
     service.startup()
     reply = handle_command(service, USER, True, "绑定")

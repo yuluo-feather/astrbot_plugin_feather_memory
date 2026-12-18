@@ -29,14 +29,14 @@ class FileLock:
     def __enter__(self) -> "FileLock":
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fh = open(self._path, "a+b")
-        if sys.platform == "win32":
-            fh.seek(0, 2)
-            if fh.tell() == 0:
-                fh.write(b"\0")
-                fh.flush()
         deadline = time.monotonic() + self._timeout
         while True:
             try:
+                if sys.platform == "win32":
+                    fh.seek(0, 2)
+                    if fh.tell() == 0:
+                        fh.write(b"\0")
+                        fh.flush()
                 self._lock(fh)
                 self._fh = fh
                 return self

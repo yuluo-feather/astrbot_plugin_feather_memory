@@ -13,6 +13,8 @@ from ..app.service import MemoryService
 from ..app.webui_security import WebUIError, WebUISecurity
 from .host import PLUGIN_NAME, logger
 
+NONCE_ACTIONS = ("me.memory.delete", "admin.group.clear")
+
 
 def _required_text(value: object, name: str, *, limit: int = 256) -> str:
     if not isinstance(value, str) or not value.strip():
@@ -93,9 +95,6 @@ class FeatherMemoryWebApi:
         if not isinstance(body, Mapping):
             raise WebUIError(400, "ValidationError", "request body must be a JSON object")
         return body
-
-    def _query(self, name: str, default: object = None) -> object:
-        return self._proxy().query.get(name, default)
 
     def _require_csrf(self, username: str, body: Mapping[str, object]) -> None:
         self._security.require_token(username, body.get("csrf_token"))
@@ -200,7 +199,7 @@ class FeatherMemoryWebApi:
                 "admin_configured": bool(self._admin_usernames),
                 "bound": bool(binding.get("bound")),
                 "csrf_required": True,
-                "nonce_required": ["me.memory.delete", "admin.group.clear"],
+                "nonce_required": list(NONCE_ACTIONS),
             }
         return await self._run(operation)
 
@@ -217,6 +216,8 @@ class FeatherMemoryWebApi:
             body = await self._body()
             self._require_csrf(username, body)
             action = _required_text(body.get("action"), "action", limit=64)
+            if action not in NONCE_ACTIONS:
+                raise WebUIError(400, "ValidationError", "action is not supported")
             target = _required_text(body.get("target"), "target", limit=512)
             return self._security.issue_nonce(
                 username, action=action, target=target)

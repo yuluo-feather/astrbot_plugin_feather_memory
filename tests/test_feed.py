@@ -186,6 +186,34 @@ def test_concurrent_context_writes_end_with_highest_revision(feed, clock):
     assert feed.read_context(digest).revision == 5
 
 
+def test_concurrent_first_lock_creation_serializes_without_error(tmp_path):
+    lock_path = tmp_path / "new.lock"
+    barrier = threading.Barrier(4)
+    inside = 0
+    max_inside = 0
+    state_lock = threading.Lock()
+    acquired: list[int] = []
+
+    def worker() -> None:
+        nonlocal inside, max_inside
+        barrier.wait()
+        with FileLock(lock_path, timeout_ms=5000):
+            with state_lock:
+                inside += 1
+                max_inside = max(max_inside, inside)
+            acquired.append(1)
+            with state_lock:
+                inside -= 1
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(acquired) == 4
+    assert max_inside == 1
+
+
 def test_remove_events_for_user_only(feed, clock, make_event):
     feed.write_event(make_event("01JA", "aiocqhttp:1"))
     feed.write_event(make_event("01JB", "aiocqhttp:2"))

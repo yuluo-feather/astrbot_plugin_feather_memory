@@ -373,9 +373,11 @@ def test_binding_codes_one_time_expiry_and_conflicts(service, clock):
     conflict = service.create_binding_code(USER)
     # 同一平台身份已绑定到 alice，不能再绑定给新账号 charlie。
     assert service.consume_binding_code("charlie", conflict) == "identity_bound"
+    assert service.consume_binding_code("charlie", conflict) == "invalid"
     # 已绑定账号 bob 不能改绑到另一身份。
     other_code = service.create_binding_code("aiocqhttp:888")
     assert service.consume_binding_code("bob", other_code) == "already_bound"
+    assert service.consume_binding_code("bob", other_code) == "invalid"
 
     expired = service.create_binding_code("aiocqhttp:777")
     clock.advance(minutes=11)

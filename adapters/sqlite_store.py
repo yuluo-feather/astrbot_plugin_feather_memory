@@ -15,7 +15,7 @@ from ..core.contracts import (
 from ..core.merge import ExplicitEntry, TopicStat
 from ..core.timeutil import add_days, format_ts, format_ts_precise, parse_ts
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -77,22 +77,7 @@ CREATE TABLE IF NOT EXISTS suppressed_topics (
 );
 """
 
-SCHEMA_V3_EXPORTS = """
-CREATE TABLE IF NOT EXISTS exports (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_key TEXT NOT NULL,
-  filename TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_exports_owner_file
-ON exports(user_key, filename);
-
-CREATE INDEX IF NOT EXISTS idx_exports_owner
-ON exports(user_key, id DESC);
-"""
-
-SCHEMA_V4 = """
+SCHEMA_V5 = """
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -166,19 +151,6 @@ CREATE TABLE IF NOT EXISTS suppressed_topics (
   created_at TEXT NOT NULL,
   PRIMARY KEY (scope_type, scope_key, topic_key)
 );
-
-CREATE TABLE IF NOT EXISTS exports (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_key TEXT NOT NULL,
-  filename TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_exports_owner_file
-ON exports(user_key, filename);
-
-CREATE INDEX IF NOT EXISTS idx_exports_owner
-ON exports(user_key, id DESC);
 
 CREATE TABLE IF NOT EXISTS memory_tags (
   scope_type TEXT NOT NULL,
@@ -254,25 +226,26 @@ class SqliteStore:
             conn.execute("PRAGMA journal_mode = WAL")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
-                conn.executescript(SCHEMA_V4)
-                conn.execute("PRAGMA user_version = 4")
+                conn.executescript(SCHEMA_V5)
+                conn.execute("PRAGMA user_version = 5")
             elif version == 1:
                 if "disabled_at" not in _table_columns(conn, "users"):
                     conn.execute(
                         "ALTER TABLE users ADD COLUMN disabled_at TEXT NOT NULL DEFAULT ''")
-                self._upgrade_to_v4(conn)
-            elif version == 2:
-                conn.executescript(SCHEMA_V3_EXPORTS)
-                self._upgrade_to_v4(conn)
-            elif version == 3:
-                self._upgrade_to_v4(conn)
+                self._upgrade_to_v5(conn)
+            elif version in (2, 3):
+                self._upgrade_to_v5(conn)
+            elif version == 4:
+                conn.execute("DROP TABLE IF EXISTS exports")
+                conn.executescript(SCHEMA_V5)
+                conn.execute("PRAGMA user_version = 5")
             elif version != CURRENT_SCHEMA_VERSION:
                 raise RuntimeError(
                     f"unsupported feather_memory schema version {version}")
 
     @staticmethod
-    def _upgrade_to_v4(conn: sqlite3.Connection) -> None:
-        """把 v1/v2/v3 表结构就地迁移到带 scope 的 v4；旧数据全部归 private。"""
+    def _upgrade_to_v5(conn: sqlite3.Connection) -> None:
+        """把 v1/v2/v3 表结构就地迁移到带 scope 的 v5；旧数据全部归 private。"""
         # 先补齐缺失的表与索引（空库伪造 user_version 的迁移测试也适用）。
         if not _table_exists(conn, "users"):
             conn.execute(
@@ -348,8 +321,9 @@ class SqliteStore:
                 " SELECT 'private', user_key, topic_key, created_at FROM suppressed_topics_old")
             conn.execute("DROP TABLE suppressed_topics_old")
 
-        conn.executescript(SCHEMA_V4)
-        conn.execute("PRAGMA user_version = 4")
+        conn.execute("DROP TABLE IF EXISTS exports")
+        conn.executescript(SCHEMA_V5)
+        conn.execute("PRAGMA user_version = 5")
 
     # ---- scope helpers -------------------------------------------------
 
@@ -985,39 +959,6 @@ class SqliteStore:
             ).rowcount
         return int(removed)
 
-    # ---- exports -------------------------------------------------------
-
-    def add_export(self, user_key: str, filename: str, now: datetime) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO exports(user_key, filename, created_at)"
-                " VALUES(?,?,?)",
-                (user_key, filename, format_ts(now)),
-            )
-
-    def list_exports(self, user_key: str) -> list[str]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT filename FROM exports WHERE user_key = ?", (user_key,)
-            ).fetchall()
-        return [row["filename"] for row in rows]
-
-    def stale_exports(self, user_key: str, keep: int) -> list[str]:
-        """返回超出保留份数的旧导出文件名；索引行由调用方删文件成功后再删。"""
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT filename FROM exports WHERE user_key = ? ORDER BY id DESC",
-                (user_key,),
-            ).fetchall()
-        return [row["filename"] for row in rows[keep:]]
-
-    def remove_export(self, user_key: str, filename: str) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "DELETE FROM exports WHERE user_key = ? AND filename = ?",
-                (user_key, filename),
-            )
-
     # ---- webui bindings ------------------------------------------------
 
     def create_binding_code(self, code_hash: str, scope_key: str,
@@ -1030,23 +971,6 @@ class SqliteStore:
                  format_ts(expires_at)),
             )
 
-    def consume_binding_code(self, code_hash: str, now: datetime) -> str | None:
-        with self._connect(immediate=True) as conn:
-            row = conn.execute(
-                "SELECT scope_key, expires_at FROM webui_binding_codes"
-                " WHERE code_hash = ?", (code_hash,)
-            ).fetchone()
-            if row is None:
-                return None
-            conn.execute(
-                "DELETE FROM webui_binding_codes WHERE code_hash = ?", (code_hash,))
-        try:
-            if parse_ts(row["expires_at"]) <= now:
-                return None
-        except ValueError:
-            return None
-        return str(row["scope_key"])
-
     def prune_binding_codes(self, now: datetime) -> int:
         with self._connect() as conn:
             removed = conn.execute(
@@ -1055,10 +979,25 @@ class SqliteStore:
             ).rowcount
         return int(removed)
 
-    def bind_identity(self, username: str, scope_key: str,
-                      now: datetime) -> str:
+    def bind_with_code(self, code_hash: str, username: str,
+                       now: datetime) -> str:
+        """同一写事务内消费绑定码并绑定用户名；冲突时绑定码同样作废。"""
         stamp = format_ts(now)
         with self._connect(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT scope_key, expires_at FROM webui_binding_codes"
+                " WHERE code_hash = ?", (code_hash,)
+            ).fetchone()
+            if row is None:
+                return "invalid"
+            conn.execute(
+                "DELETE FROM webui_binding_codes WHERE code_hash = ?", (code_hash,))
+            try:
+                if parse_ts(row["expires_at"]) <= now:
+                    return "invalid"
+            except ValueError:
+                return "invalid"
+            scope_key = str(row["scope_key"])
             existing_user = conn.execute(
                 "SELECT scope_key FROM webui_identity_bindings WHERE username = ?",
                 (username,),

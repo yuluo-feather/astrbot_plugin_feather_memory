@@ -172,6 +172,17 @@ def test_csrf_required_and_bound_to_username(active_service):
     assert status == 403
 
 
+def test_nonce_rejects_unknown_action(active_service):
+    alice = Harness(active_service)
+    alice.bind_alice(USER)
+    token = alice.csrf()
+    status, payload = alice.call(
+        alice.api.h_nonce,
+        body={"action": "other.action", "target": "1", "csrf_token": token})
+    assert status == 400
+    assert payload["error"] == "ValidationError"
+
+
 def test_identity_binding_conflicts(active_service):
     alice = Harness(active_service)
     alice.bind_alice(USER)
@@ -290,8 +301,8 @@ def test_personal_topics_tags_settings_export(active_service, clock):
 
 
 def test_webui_enabled_false_blocks_writes(active_service):
-    assert active_service.store.bind_identity(
-        "alice", USER, active_service.clock()) == "ok"
+    code = active_service.create_binding_code(USER)
+    assert active_service.consume_binding_code("alice", code) == "ok"
     alice = Harness(active_service, webui_enabled=lambda: False)
     token = alice.csrf()
     status, _ = alice.call(

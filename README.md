@@ -26,7 +26,7 @@
 - 🏷️ **今日牌运标签**：服务通道每日牌运写入「今日牌运」标签，按星羽“今天”时区次日 00:00 过期；不进入长期主题与显式记忆。
 - ✨ **默认开启**：`memory.enabled` / `memory.auto_enroll` / `memory.group_enabled` / `memory.daily_tag_enabled` 默认开启；新用户首次私聊普通占卜收到一次提示，下一次自动登记；可随时 `/羽忆 关闭`。
 - 🖥️ **控制台**：插件详情页「羽忆·拾羽馆」提供总览、我的记忆、群记忆（仅管理员）、近期主题、设置与隐私、导出六页；个人管理需 `/羽忆 绑定` 一次性绑定码。
-- 🔁 **可撤销**：`/羽忆 关闭` 停止记录并写墓碑；`/羽忆 清空 确认` 删除个人数据与导出副本。
+- 🔁 **可撤销**：`/羽忆 关闭` 停止记录并写墓碑；`/羽忆 清空 确认` 删除个人数据。
 - 🧩 **双通道**：AstrBot 4.30.4+ 下以插件服务 `feather-memory` 为主通道；旧文件契约 v1（`_shared/feather_memory/v1`）保留为私聊个人记忆兜底。
 - 🔐 **隐私边界**：不保存原话与原始问题；记忆正文只进本机 SQLite；日志不记录正文；群聊与每日标签只在服务通道工作。
 
@@ -36,10 +36,10 @@
 
 | 功能 | 命令 | 描述 |
 |------|------|------|
-| 📊 状态 | `/羽忆`、`/羽忆 状态` | 查看全局、租约、授权、context 摘要；群聊只显示群记忆开关与计数 |
+| 📊 状态 | `/羽忆 状态`（私聊可只发 `/羽忆`） | 查看全局、租约、授权、context 摘要；群聊只显示群记忆开关与计数 |
 | ✍️ 记住 | `/羽忆 记住 <内容>` | 保存偏好 / 背景 / 目标（可加「偏好」「背景」「目标」前缀） |
 | 🗑️ 忘记 | `/羽忆 忘记 <id>` | 删除一条主动保存（编号见 WebUI） |
-| 🧹 清空 | `/羽忆 清空`，然后 `/羽忆 清空 确认` | 60 秒内二次确认，删除本人数据与导出副本 |
+| 🧹 清空 | `/羽忆 清空`，然后 `/羽忆 清空 确认` | 60 秒内二次确认，删除本人数据 |
 | 🔛 开启 | `/羽忆 开启` | 打开总开关、自动历史与主题记录 |
 | 🔒 关闭 | `/羽忆 关闭` | 停止本人采集与注入并写墓碑；群聊只影响发送者个人 |
 | 🔗 绑定 | `/羽忆 绑定` | 生成 6 位一次性 WebUI 绑定码（10 分钟有效） |
@@ -91,13 +91,13 @@
 - 群聊作用域与个人作用域完全隔离；群成员 `/羽忆 关闭` 只影响其个人记忆，不影响群作用域。
 - 今日标签只以 `tag_key=daily_fortune`、`label=今日牌运`、`value`、`day_key`、`expires_at` 五字段展示；`expires_at` 必须可解析、晚于事件时间且不超过 48 小时。
 - 日志不记录记忆正文与原始问题；WebUI 返回的错误消息不包含正文。
-- 清空删除个人记忆、占卜记录、标签与导出副本，并写 `cleared_at`；停用写 `disabled_at` 墓碑，旧事件不会复活。
+- 清空删除个人记忆、占卜记录与标签，并写 `cleared_at`；停用写 `disabled_at` 墓碑，旧事件不会复活。
 
 ## 🤍 技术实现
 
-- **入口与分层**：`main.py` 只做注册与命令转接；`adapters/` 是唯一 import `astrbot` 的层（插件服务契约 / WebUI 路由 / 宿主适配 / SQLite / 文件契约）；`app/` 与 `core/` 为纯 Python。
+- **入口与分层**：`main.py` 只做注册与命令转接；`adapters/` 是唯一 import `astrbot` 的业务层（插件服务调用 / WebUI 路由 / 宿主适配 / SQLite / 文件契约），根目录 `service_protocol.py` 是宿主发现插件服务契约所需的唯一例外（只放 `@service_contract` 与类型声明）；`app/` 与 `core/` 为纯 Python。
 - **服务契约**：`contract/feather-memory/__init__.pyi` 类型 stub；`adapters/memory_service.py` 用 `@service_contract("feather-memory")` 声明并在 `initialize()` 内 `provide`；四个 async 方法 `get_service_state` / `get_user_state` / `submit_reading` / `read_context`。
-- **存储**：SQLite WAL，schema v4：`users`、`group_scopes`、`memories`、`readings`、`suppressed_topics`、`memory_tags`、`exports`、`webui_identity_bindings`、`webui_binding_codes`、`meta`；作用域表带 `scope_type+scope_key`，v3 旧数据迁移为 `private`。
+- **存储**：SQLite WAL，schema v5：`users`、`group_scopes`、`memories`、`readings`、`suppressed_topics`、`memory_tags`、`webui_identity_bindings`、`webui_binding_codes`、`meta`；作用域表带 `scope_type+scope_key`，v3 旧数据迁移为 `private`，v4 旧库删除废弃的 `exports` 表；WebUI 导出仅在浏览器内生成 JSON，不写服务器文件。
 - **WebUI 安全**：Dashboard 登录 + 身份绑定 + 5 分钟 CSRF token；危险操作（个人删除、群清理）需一次性 nonce；管理员/群端点要求非空 `api_admin_usernames` 白名单；`webui_enabled=false` 即时关闭写端点。
 - **文件兜底**：`_shared/feather_memory/v1/` 四个对象字段语义冻结；服务路径继续维护私聊文件，群聊与每日标签永不回退文件。
 - **测试**：`python -m ruff check .`、`python -m mypy .`、`python -m pytest`；前端 `cd webui && npm run typecheck && npm run build`。

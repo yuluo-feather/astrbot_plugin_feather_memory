@@ -1,6 +1,10 @@
 """羽忆插件服务契约：`feather-memory`。
 
 供星羽塔罗通过 AstrBot `ctx.service` 调用；参数与返回值均为 JSON 可序列化类型。
+
+本文件位于插件根目录、直接 import `astrbot`，是「只有 adapters/ 可以 import
+astrbot」分层原则的唯一例外：AstrBot 按官方布局从插件根目录发现服务契约，
+这里只放 `@service_contract` 与类型声明，不参与 core/app 运行时。
 """
 from __future__ import annotations
 

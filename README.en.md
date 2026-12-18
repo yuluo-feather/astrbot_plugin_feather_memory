@@ -26,7 +26,7 @@
 - 🏷️ **Daily fortune tag**: daily fortunes become a "今日牌运" tag that expires at the next 00:00 in Star Feather's "today" timezone; it never enters long-term topics or explicit memories.
 - ✨ **Enabled by default**: `memory.enabled`, `memory.auto_enroll`, `memory.group_enabled` and `memory.daily_tag_enabled` default to `true`. A new user gets one notice on the first eligible private reading and is enrolled on the next one.
 - 🖥️ **Console**: the plugin page "羽忆·拾羽馆" has Overview, My Memories, Group Memory (admin only), Recent Topics, Settings & Privacy and Export. Bind with a one-time `/羽忆 绑定` code.
-- 🔁 **Revocable**: `/羽忆 关闭` stops recording and writes a tombstone; `/羽忆 清空 确认` deletes personal data and export copies.
+- 🔁 **Revocable**: `/羽忆 关闭` stops recording and writes a tombstone; `/羽忆 清空 确认` deletes personal data.
 - 🧩 **Dual channel**: AstrBot 4.30.4+ uses the `feather-memory` plugin service as the primary channel; the v1 file contract (`_shared/feather_memory/v1`) remains as the private personal-memory fallback.
 - 🔐 **Privacy**: no raw questions; memory bodies only in local SQLite; logs never contain content; group memory and daily tags work only over the service channel.
 
@@ -36,10 +36,10 @@
 
 | Feature | Command | Description |
 |---------|---------|-------------|
-| 📊 Status | `/羽忆`, `/羽忆 状态` | Summary of global switch, lease, auth and context; in groups only group switch and counts |
+| 📊 Status | `/羽忆 状态` (`/羽忆` alone in private chats) | Summary of global switch, lease, auth and context; in groups only group switch and counts |
 | ✍️ Remember | `/羽忆 记住 <content>` | Save a preference / background / goal |
 | 🗑️ Forget | `/羽忆 忘记 <id>` | Delete one explicit memory (ids visible in the WebUI) |
-| 🧹 Clear | `/羽忆 清空`, then `/羽忆 清空 确认` | Two-step confirmation within 60 s; deletes personal data and export copies |
+| 🧹 Clear | `/羽忆 清空`, then `/羽忆 清空 确认` | Two-step confirmation within 60 s; deletes personal data |
 | 🔛 Enable | `/羽忆 开启` | Turn on master switch, auto history and topic recording |
 | 🔒 Disable | `/羽忆 关闭` | Stop personal recording/injection and write a tombstone; in groups affects only the sender |
 | 🔗 Bind | `/羽忆 绑定` | Generate a 6-digit one-time WebUI binding code (10 minutes) |
@@ -91,13 +91,13 @@ Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`
 - Group and personal scopes are fully isolated; a member's `/羽忆 关闭` affects only their personal memory.
 - Daily tags have five fields: `tag_key=daily_fortune`, `label=今日牌运`, `value`, `day_key`, `expires_at`; `expires_at` must parse, be after the event time and within 48 hours.
 - Logs never record memory content or raw questions; WebUI error messages contain no content.
-- Clear deletes personal memories, readings, tags and export copies and writes `cleared_at`; disable writes a `disabled_at` tombstone so old events never revive.
+- Clear deletes personal memories, readings and tags and writes `cleared_at`; disable writes a `disabled_at` tombstone so old events never revive.
 
 ## 🤍 Technical Details
 
-- **Layers**: `main.py` only wires registration and commands; `adapters/` is the only layer importing `astrbot` (service contract/WebUI/host/SQLite/file contract); `app/` and `core/` are pure Python.
+- **Layers**: `main.py` only wires registration and commands; `adapters/` is the only business layer importing `astrbot` (service adapter/WebUI/host/SQLite/file contract); the root `service_protocol.py` is the sole exception required for host contract discovery (`@service_contract` and type declarations only); `app/` and `core/` are pure Python.
 - **Service contract**: `contract/feather-memory/__init__.pyi` type stub; `adapters/memory_service.py` declares `@service_contract("feather-memory")` and provides it during `initialize()`; four async methods: `get_service_state`, `get_user_state`, `submit_reading`, `read_context`.
-- **Storage**: SQLite WAL, schema v4: `users`, `group_scopes`, `memories`, `readings`, `suppressed_topics`, `memory_tags`, `exports`, `webui_identity_bindings`, `webui_binding_codes`, `meta`; scoped tables carry `scope_type+scope_key`; v3 data migrates as `private`.
+- **Storage**: SQLite WAL, schema v5: `users`, `group_scopes`, `memories`, `readings`, `suppressed_topics`, `memory_tags`, `webui_identity_bindings`, `webui_binding_codes`, `meta`; scoped tables carry `scope_type+scope_key`; v3 data migrates as `private`, v4 databases drop the retired `exports` table; WebUI export produces JSON in the browser only and writes no server files.
 - **WebUI security**: Dashboard login + identity binding + 5-minute CSRF token; dangerous operations (personal delete, group clear) need a one-time nonce; admin/group endpoints require a non-empty `api_admin_usernames` whitelist; `webui_enabled=false` disables writes immediately.
 - **File fallback**: the four v1 objects remain frozen; the service path keeps private files updated; group memory and daily tags never fall back to files.
 - **Tests**: `python -m ruff check .`, `python -m mypy .`, `python -m pytest`; frontend `cd webui && npm run typecheck && npm run build`.

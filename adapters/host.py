@@ -16,7 +16,7 @@ from .memory_feed import FeedLayout, MemoryFeed
 from .sqlite_store import SqliteStore
 
 PLUGIN_NAME = "feather_memory"
-PLUGIN_DESC = "羽忆：为星羽塔罗记住偏好与近期主题（需要星羽塔罗 0.11+ 的共享文件契约）"
+PLUGIN_DESC = "羽忆：为星羽塔罗记住偏好与近期主题（需要星羽塔罗 0.12+ 的插件服务或文件兜底）"
 TICK_SECONDS = 5
 DB_FILENAME = "feather_memory.sqlite3"
 

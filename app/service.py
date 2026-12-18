@@ -5,14 +5,11 @@
 """
 from __future__ import annotations
 
-import json
-import os
 import secrets
 import threading
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Callable
 
 from ..adapters.file_lock import LockTimeout
@@ -24,6 +21,7 @@ from ..adapters.memory_feed import (
     MemoryFeed,
 )
 from ..adapters.sqlite_store import SqliteStore
+from ..core.categories import category_label
 from ..core.contracts import (
     ALLOWED_EVENT_KINDS,
     ALLOWED_SCOPES,
@@ -58,7 +56,6 @@ MAX_MEMORY_CHARS = 160
 CLEAR_CONFIRM_SECONDS = 60
 CLEANUP_INTERVAL_SECONDS = 3600
 AUTH_REFRESH_INTERVAL_SECONDS = 86400
-EXPORT_KEEP_COUNT = 5
 BINDING_CODE_TTL_SECONDS = 600
 DAILY_TAG_KEY = "daily_fortune"
 DAILY_TAG_LABEL = "今日牌运"
@@ -794,43 +791,6 @@ class MemoryService:
                              failures, self._tag(user_key))
         return removed, failures
 
-    def _remove_export_row(self, user_key: str, name: str) -> None:
-        try:
-            self.store.remove_export(user_key, name)
-        except Exception as exc:
-            self.log.warning("删除导出索引失败：%s", exc)
-
-    def _delete_export_file(self, directory: Path, name: str) -> bool:
-        """删文件成功或本就不存在返回 True；IO 失败返回 False 并保留索引行。"""
-        if Path(name).name != name:
-            return True
-        try:
-            (directory / name).unlink()
-        except FileNotFoundError:
-            return True
-        except OSError as exc:
-            self.log.warning("删除导出文件失败：%s", exc)
-            return False
-        return True
-
-    def _cleanup_exports(self, user_key: str, failures: list[str]) -> None:
-        """清空时一并删除该用户导出到 exports/ 的副本。"""
-        try:
-            names = self.store.list_exports(user_key)
-        except Exception as exc:
-            self.log.warning("导出索引读取失败：%s", exc)
-            failures.append("exports")
-            return
-        directory = self.store.path.parent / "exports"
-        failed = False
-        for name in names:
-            if self._delete_export_file(directory, name):
-                self._remove_export_row(user_key, name)
-            else:
-                failed = True
-        if failed:
-            failures.append("exports")
-
     def disable(self, user_key: str) -> tuple[int, list[str]]:
         with self._state_transition():
             now = self.clock()
@@ -849,7 +809,6 @@ class MemoryService:
             self.store.ensure_user(user_key, now)
             self.store.clear_user_data(user_key, now)
             removed, failures = self._cleanup_context_and_events(user_key, now)
-            self._cleanup_exports(user_key, failures)
             # 清空后刷新一次授权并写入 context 时间门槛；开关与启用状态保持原值。
             if not self._refresh_auth_impl(user_key, now):
                 failures.append("auth")
@@ -931,59 +890,6 @@ class MemoryService:
         stats = self.store.topic_stats(user_key, now)
         suppressed = self.store.suppressed_topics(user_key)
         return memories, [topic for topic in stats if topic.topic_key not in suppressed]
-
-    def export_data(self, user_key: str) -> tuple[Path, dict] | None:
-        """把本人数据写到 plugin_data/feather_memory/exports/；无记录返回 None。"""
-        now = self.clock()
-        with self._state_transition():
-            user = self.store.get_user(user_key)
-            if user is None:
-                return None
-            memories = self.store.list_memories(user_key, now, limit=None)
-            suppressed = self.store.suppressed_topics(user_key)
-            topics = [topic for topic in self.store.topic_stats(user_key, now)
-                      if topic.topic_key not in suppressed]
-            tags = self._tags_for_export("private", user_key, now)
-            payload = build_export(
-                exported_at=format_ts(now),
-                plugin_version=self.version,
-                enabled=bool(user["enabled"]),
-                auto_history=bool(user["auto_history"]),
-                store_topic=bool(user["store_topic"]),
-                memories=memories,
-                topics=topics,
-                tags=tags,
-            )
-            directory = self.store.path.parent / "exports"
-            directory.mkdir(parents=True, exist_ok=True)
-            filename = f"{secrets.token_hex(6)}-{now.strftime('%Y%m%dT%H%M%SZ')}.json"
-            path = directory / filename
-            data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-            tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-            try:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(tmp, path)
-                self.store.add_export(user_key, filename, now)
-            except Exception:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                raise
-            finally:
-                if tmp.exists():
-                    try:
-                        tmp.unlink()
-                    except OSError:
-                        pass
-            self._trim_exports(user_key, directory)
-        self.log.info("导出：user=%s 记忆=%d 主题=%d",
-                      self._tag(user_key), len(memories), len(topics))
-        return path, payload
 
     # ---- daily tags & scope contexts ----------------------------------
 
@@ -1356,7 +1262,6 @@ class MemoryService:
     def list_memories_payload(self, user_key: str,
                               limit: int | None = None) -> list[dict]:
         now = self.clock()
-        from ..core.categories import category_label
         entries = self.store.list_memories(user_key, now, limit=limit)
         return [
             {
@@ -1370,7 +1275,6 @@ class MemoryService:
         ]
 
     def get_memory_payload(self, user_key: str, memory_id: int) -> dict | None:
-        from ..core.categories import category_label
         row = self.store.get_memory(user_key, memory_id)
         if row is None:
             return None
@@ -1468,7 +1372,6 @@ class MemoryService:
 
     def admin_group_memories(self, group_key: str) -> list[dict]:
         now = self.clock()
-        from ..core.categories import category_label
         return [
             {
                 "id": entry.memory_id,
@@ -1525,11 +1428,8 @@ class MemoryService:
     def consume_binding_code(self, username: str, code: str) -> str:
         if not isinstance(code, str) or len(code) != 6 or not code.isdigit():
             return "invalid"
-        now = self.clock()
-        scope_key = self.store.consume_binding_code(hash_binding_code(code), now)
-        if scope_key is None:
-            return "invalid"
-        return self.store.bind_identity(username, scope_key, now)
+        return self.store.bind_with_code(
+            hash_binding_code(code), username, self.clock())
 
     def binding_status(self, username: str) -> dict:
         row = self.store.get_binding(username)
@@ -1543,17 +1443,6 @@ class MemoryService:
 
     def unbind_identity(self, username: str) -> bool:
         return self.store.unbind_identity(username)
-
-    def _trim_exports(self, user_key: str, directory: Path) -> None:
-        """每个用户只保留最近 EXPORT_KEEP_COUNT 份导出；失败的行留待下次重试。"""
-        try:
-            stale = self.store.stale_exports(user_key, EXPORT_KEEP_COUNT)
-        except Exception as exc:
-            self.log.warning("导出轮转失败：%s", exc)
-            return
-        for name in stale:
-            if self._delete_export_file(directory, name):
-                self._remove_export_row(user_key, name)
 
     def status(self, user_key: str) -> dict:
         now = self.clock()

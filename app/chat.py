@@ -8,7 +8,7 @@ from .service import MemoryService
 
 HELP_TEXT = (
     "羽忆命令：\n"
-    "/羽忆 或 /羽忆 状态（查看状态摘要；群聊只显示群记忆开关，不展示正文）\n"
+    "/羽忆 状态（查看状态摘要；私聊可只发 /羽忆；群聊只显示群记忆开关，不展示正文）\n"
     "/羽忆 记住 <内容>（私聊；可用「偏好 …」「背景 …」「目标 …」）\n"
     "/羽忆 忘记 <id>（私聊）\n"
     "/羽忆 清空（先发起确认，60 秒内发送 /羽忆 清空 确认 执行；私聊）\n"
@@ -128,10 +128,15 @@ def _status_text(service: MemoryService, user_key: str) -> str:
     lines.append("全局：" + ("已启用" if info["global_enabled"] else "未启用"))
     lease = info["lease"]
     if info["lease_valid"] and lease is not None and lease.expires_at:
-        remaining = max(0, int((parse_ts(lease.expires_at) - service.clock()).total_seconds()))
-        lines.append(
-            f"租约：有效（剩余 {remaining // 60} 分 {remaining % 60} 秒，"
-            f"实例 {lease.instance_id[:8]}）")
+        try:
+            remaining = max(
+                0, int((parse_ts(lease.expires_at) - service.clock()).total_seconds()))
+        except (TypeError, ValueError):
+            lines.append("租约：有效（到期时间不可解析）")
+        else:
+            lines.append(
+                f"租约：有效（剩余 {remaining // 60} 分 {remaining % 60} 秒，"
+                f"实例 {lease.instance_id[:8]}）")
     else:
         lines.append("租约：无 / 已过期")
 
@@ -177,7 +182,7 @@ def _status_text(service: MemoryService, user_key: str) -> str:
 
 
 def _group_status_text(service: MemoryService, group_key: str) -> str:
-    if not group_key:
+    if not group_key or ":" not in group_key:
         return "无法识别当前群身份，羽忆没有执行任何操作。"
     info = service.group_status(group_key)
     lines = ["羽忆状态（群聊）"]

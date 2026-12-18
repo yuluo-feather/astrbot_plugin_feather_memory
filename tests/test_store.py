@@ -19,12 +19,13 @@ def _count(store, table: str) -> int:
 
 def test_initialize_sets_user_version_and_is_idempotent(store):
     with sqlite3.connect(store.path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         tables = {row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"group_scopes", "memory_tags", "webui_identity_bindings",
                 "webui_binding_codes"} <= tables
+        assert "exports" not in tables
     store.initialize()
 
 
@@ -46,7 +47,7 @@ def test_migrates_v1_users_table(tmp_path):
     with sqlite3.connect(path) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
         assert "disabled_at" in columns
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_unsupported_user_version_rejected(tmp_path):
@@ -56,12 +57,12 @@ def test_unsupported_user_version_rejected(tmp_path):
 
     path = tmp_path / "future.sqlite3"
     with sqlite3.connect(path) as conn:
-        conn.execute("PRAGMA user_version = 5")
+        conn.execute("PRAGMA user_version = 6")
     with pytest.raises(RuntimeError):
         SqliteStore(path).initialize()
 
 
-def test_migrates_v2_adds_exports_table(tmp_path):
+def test_migrates_v2_to_current_without_exports_table(tmp_path):
     from data.plugins.astrbot_plugin_feather_memory.adapters.sqlite_store import (
         SqliteStore,
     )
@@ -71,12 +72,32 @@ def test_migrates_v2_adds_exports_table(tmp_path):
         conn.execute("PRAGMA user_version = 2")
     SqliteStore(path).initialize()
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
         tables = {row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert "exports" in tables
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(exports)")}
-        assert {"id", "user_key", "filename", "created_at"} <= columns
+        assert "exports" not in tables
+
+
+def test_migrates_v4_drops_exports_table(tmp_path):
+    from data.plugins.astrbot_plugin_feather_memory.adapters.sqlite_store import (
+        SqliteStore,
+    )
+
+    path = tmp_path / "v4.sqlite3"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE exports (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " user_key TEXT NOT NULL, filename TEXT NOT NULL, created_at TEXT NOT NULL)")
+        conn.execute(
+            "INSERT INTO exports(user_key, filename, created_at) VALUES(?,?,?)",
+            ("aiocqhttp:1", "old.json", "2026-11-21T00:00:00Z"))
+        conn.execute("PRAGMA user_version = 4")
+    SqliteStore(path).initialize()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert "exports" not in tables
 
 
 def test_concurrent_inserts_do_not_lose_committed(store, clock, make_event):
@@ -352,12 +373,15 @@ def test_migrates_v3_data_to_private_scope_and_keeps_tables(tmp_path):
         conn.execute(
             "INSERT INTO suppressed_topics(user_key, topic_key, created_at)"
             " VALUES(?,?,?)", ("aiocqhttp:1", "健康", now))
+        conn.execute(
+            "CREATE TABLE exports (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " user_key TEXT NOT NULL, filename TEXT NOT NULL, created_at TEXT NOT NULL)")
         conn.execute("PRAGMA user_version = 3")
 
     store = SqliteStore(path)
     store.initialize()
     with sqlite3.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
         row = conn.execute(
             "SELECT scope_type, scope_key FROM memories WHERE user_key = ?",
             ("aiocqhttp:1",)).fetchone()
@@ -373,6 +397,7 @@ def test_migrates_v3_data_to_private_scope_and_keeps_tables(tmp_path):
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"group_scopes", "memory_tags", "webui_identity_bindings",
                 "webui_binding_codes"} <= tables
+        assert "exports" not in tables
 
     from datetime import datetime, timezone
     moment = datetime(2026, 11, 21, 12, 0, 0, tzinfo=timezone.utc)
@@ -417,9 +442,54 @@ def test_binding_codes_are_one_time_and_expire(store, clock):
     now = clock.now()
     store.create_binding_code(hash_binding_code("123456"), "aiocqhttp:1",
                               now, now + timedelta(minutes=10))
-    assert store.consume_binding_code(hash_binding_code("123456"), now) == "aiocqhttp:1"
-    assert store.consume_binding_code(hash_binding_code("123456"), now) is None
-    store.create_binding_code(hash_binding_code("654321"), "aiocqhttp:1",
+    assert store.bind_with_code(hash_binding_code("123456"), "alice", now) == "ok"
+    assert store.bind_with_code(hash_binding_code("123456"), "bob", now) == "invalid"
+    store.create_binding_code(hash_binding_code("654321"), "aiocqhttp:2",
                               now, now + timedelta(minutes=1))
-    assert store.consume_binding_code(
-        hash_binding_code("654321"), now + timedelta(minutes=2)) is None
+    assert store.bind_with_code(
+        hash_binding_code("654321"), "carol", now + timedelta(minutes=2)) == "invalid"
+    assert store.get_binding("carol") is None
+
+
+def test_bind_with_code_is_single_transaction(store, clock):
+    from data.plugins.astrbot_plugin_feather_memory.core.identity import (
+        hash_binding_code,
+    )
+    now = clock.now()
+    store.create_binding_code(hash_binding_code("111111"), "aiocqhttp:1",
+                              now, now + timedelta(minutes=10))
+    assert store.bind_with_code(hash_binding_code("111111"), "alice", now) == "ok"
+    assert store.bind_with_code(hash_binding_code("111111"), "bob", now) == "invalid"
+    # 冲突时绑定码同样作废，行为与单事务外消费一致。
+    store.create_binding_code(hash_binding_code("222222"), "aiocqhttp:1",
+                              now, now + timedelta(minutes=10))
+    assert store.bind_with_code(hash_binding_code("222222"), "bob", now) == "identity_bound"
+    assert store.bind_with_code(hash_binding_code("222222"), "bob", now) == "invalid"
+    assert store.get_binding("alice")["scope_key"] == "aiocqhttp:1"
+    assert store.get_binding("bob") is None
+
+
+def test_bind_with_code_concurrent_consume(store, clock):
+    from data.plugins.astrbot_plugin_feather_memory.core.identity import (
+        hash_binding_code,
+    )
+    now = clock.now()
+    store.create_binding_code(hash_binding_code("333333"), "aiocqhttp:1",
+                              now, now + timedelta(minutes=10))
+    barrier = threading.Barrier(2)
+    results: list[str] = []
+
+    def worker(username: str) -> None:
+        barrier.wait()
+        results.append(
+            store.bind_with_code(hash_binding_code("333333"), username, now))
+
+    threads = [threading.Thread(target=worker, args=(name,))
+               for name in ("alice", "bob")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(results) == ["invalid", "ok"]
+    bound = [name for name in ("alice", "bob") if store.get_binding(name)]
+    assert len(bound) == 1
