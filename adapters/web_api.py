@@ -8,6 +8,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
+from urllib.parse import unquote
 
 from ..app.service import MemoryService
 from ..app.webui_security import WebUIError, WebUISecurity
@@ -397,7 +398,10 @@ class FeatherMemoryWebApi:
     def _group_key(group_key: str) -> str:
         key = _required_text(group_key, "group_key", limit=512)
         if not is_valid_group_key(key):
-            raise WebUIError(400, "ValidationError", "group_key is invalid")
+            decoded = unquote(key)
+            if not is_valid_group_key(decoded):
+                raise WebUIError(400, "ValidationError", "group_key is invalid")
+            key = decoded
         return key
 
     async def h_admin_group_memories(self, group_key: str) -> object:

@@ -108,24 +108,25 @@ export const api = {
   adminGroups: () =>
     apiGet("v1/admin/groups") as Promise<{ items: GroupItem[] }>,
   adminGroupMemories: (key: string) =>
-    apiGet(`v1/admin/groups/${encodeURIComponent(key)}/memories`) as Promise<{
+    // 插件页桥接层会逐段 encodeURIComponent，这里传原始 key 以免二次编码。
+    apiGet(`v1/admin/groups/${key}/memories`) as Promise<{
       items: MemoryItem[];
     }>,
   adminGroupTopics: (key: string) =>
-    apiGet(`v1/admin/groups/${encodeURIComponent(key)}/topics`) as Promise<{
+    apiGet(`v1/admin/groups/${key}/topics`) as Promise<{
       items: TopicItem[];
     }>,
   adminGroupTags: (key: string) =>
-    apiGet(`v1/admin/groups/${encodeURIComponent(key)}/tags`) as Promise<{
+    apiGet(`v1/admin/groups/${key}/tags`) as Promise<{
       items: TagItem[];
     }>,
   adminGroupSettings: (key: string, enabled: boolean) =>
-    write(`v1/admin/groups/${encodeURIComponent(key)}/settings`, {
+    write(`v1/admin/groups/${key}/settings`, {
       enabled,
     }) as Promise<Record<string, unknown>>,
   adminGroupClear: async (key: string) => {
     const nonce = await requestNonce("admin.group.clear", key);
-    return write(`v1/admin/groups/${encodeURIComponent(key)}/clear`, {
+    return write(`v1/admin/groups/${key}/clear`, {
       nonce,
     }) as Promise<Record<string, unknown>>;
   },

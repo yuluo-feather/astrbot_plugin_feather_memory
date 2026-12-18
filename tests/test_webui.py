@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from data.plugins.astrbot_plugin_feather_memory.adapters.web_api import (
@@ -352,6 +353,10 @@ def test_admin_endpoints_fail_closed_without_whitelist(active_service):
     for bad_key in (":12345", "aiocqhttp:", "no-platform"):
         status, _ = admin.call(admin.api.h_admin_group_topics, bad_key)
         assert status == 400
+    encoded = quote(GROUP, safe="")
+    status, payload = admin.call(admin.api.h_admin_group_topics, encoded)
+    assert status == "ok"
+    assert payload["data"]["items"][0]["topic"] == "工作"
     status, payload = admin.call(admin.api.h_admin_group_memories, GROUP)
     assert payload["data"]["items"] == []
 
@@ -421,6 +426,12 @@ def test_frontend_page_contract():
                  "/settings", "/export"):
         assert path in router
     assert "createWebHashHistory" in router
+    feather = (ROOT / "webui" / "src" / "api" / "feather.ts").read_text(
+        encoding="utf-8")
+    # 插件页桥接层会逐段编码，前端不得再对群键 encodeURIComponent。
+    assert "encodeURIComponent(" not in feather
+    assert "v1/admin/groups/${key}/" in feather
+
     # 前端 JSON 输出不接触 cookies/localStorage。
     for source in (ROOT / "webui" / "src").rglob("*.ts"):
         text = source.read_text(encoding="utf-8")
