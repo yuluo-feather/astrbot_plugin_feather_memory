@@ -5,6 +5,7 @@ export interface Capabilities {
   webui_enabled: boolean;
   admin: boolean;
   admin_configured: boolean;
+  view_member_memories: boolean;
   bound: boolean;
   csrf_required: boolean;
   nonce_required: string[];
@@ -48,6 +49,21 @@ export interface GroupItem {
   topics: number;
   tags: number;
   last_reading_at: string | null;
+}
+
+export interface MemberItem {
+  user_key: string;
+  enabled: boolean;
+  auto_history: boolean;
+  store_topic: boolean;
+  memories: number;
+  topics: number;
+  tags: number;
+  last_reading_at: string | null;
+  created_at: string;
+  updated_at: string;
+  cleared_at: string;
+  disabled_at: string;
 }
 
 let csrfToken = "";
@@ -127,6 +143,22 @@ export const api = {
   adminGroupClear: async (key: string) => {
     const nonce = await requestNonce("admin.group.clear", key);
     return write(`v1/admin/groups/${key}/clear`, {
+      nonce,
+    }) as Promise<Record<string, unknown>>;
+  },
+  adminMembers: () =>
+    apiGet("v1/admin/members") as Promise<{ items: MemberItem[] }>,
+  adminMemberMemories: (key: string) =>
+    apiGet(`v1/admin/members/${key}/memories`) as Promise<{ items: MemoryItem[] }>,
+  adminMemberTopics: (key: string) =>
+    apiGet(`v1/admin/members/${key}/topics`) as Promise<{ items: TopicItem[] }>,
+  adminMemberTags: (key: string) =>
+    apiGet(`v1/admin/members/${key}/tags`) as Promise<{ items: TagItem[] }>,
+  adminMemberDisable: (key: string) =>
+    write(`v1/admin/members/${key}/disable`) as Promise<Record<string, unknown>>,
+  adminMemberClear: async (key: string) => {
+    const nonce = await requestNonce("admin.member.clear", key);
+    return write(`v1/admin/members/${key}/clear`, {
       nonce,
     }) as Promise<Record<string, unknown>>;
   },

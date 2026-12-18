@@ -25,7 +25,7 @@
 - 👥 **Group memory**: group readings go into an isolated group scope (`platform_id:escaped_group_id`); personal memory never enters groups and group memory never leaves its group. Personal `/羽忆 关闭` does not change group scope.
 - 🏷️ **Daily fortune tag**: daily fortunes become a "今日牌运" tag that expires at the next 00:00 in Star Feather's "today" timezone; it never enters long-term topics or explicit memories.
 - ✨ **Enabled by default**: `memory.enabled`, `memory.auto_enroll`, `memory.group_enabled` and `memory.daily_tag_enabled` default to `true`. A new user gets one notice on the first eligible private reading and is enrolled on the next one.
-- 🖥️ **Console**: the plugin page "羽忆·拾羽馆" has Overview, My Memories, Group Memory (admin only), Recent Topics, Settings & Privacy and Export. Bind with a one-time `/羽忆 绑定` code.
+- 🖥️ **Console**: the plugin page "羽忆·拾羽馆" has Overview, My Memories, Group Memory (admin only), Member Memory (admin only), Recent Topics, Settings & Privacy and Export — seven pages. Bind with a one-time `/羽忆 绑定` code. Administrators can review member personal-scope counts and status, and disable or clear them.
 - 🔁 **Revocable**: `/羽忆 关闭` stops recording and writes a tombstone; `/羽忆 清空 确认` deletes personal data.
 - 🧩 **Dual channel**: AstrBot 4.30.4+ uses the `feather-memory` plugin service as the primary channel; the v1 file contract (`_shared/feather_memory/v1`) remains as the private personal-memory fallback.
 - 🔐 **Privacy**: no raw questions; memory bodies only in local SQLite; logs never contain content; group memory and daily tags work only over the service channel.
@@ -67,7 +67,8 @@ List, edit, export and single switches have moved to the WebUI console.
 | `memory.daily_tag_enabled` | bool | `true` | Daily fortune tag; expires at next local 00:00; service channel only. |
 | `context.min_topic_count` | int | `1` | Minimum occurrences for a topic to enter context. |
 | `reply.flavor` | bool | `true` | Add a "本羽" flavor line to successful replies. |
-| `api_admin_usernames` | list | `[]` | Admin API whitelist; empty keeps admin/group endpoints fail-closed. |
+| `api_admin_usernames` | list | `[]` | Admin API whitelist (Dashboard usernames, not QQ IDs); empty keeps admin/group/member endpoints fail-closed. |
+| `api_admin_view_member_memories` | bool | `false` | Allow admins to view member personal memory contents; when false the Member Memory page shows counts and status only, with disable/clear actions. |
 | `webui_enabled` | bool | `true` | When false, WebUI write endpoints return 403 (read-only). |
 
 Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`, `memory.context_enabled`, `memory.group_enabled`, `memory.daily_tag_enabled` default to `true`, and `memory.transport` defaults to `auto`.
@@ -79,7 +80,7 @@ Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`
 1. Install and enable Star Feather Tarot 0.12.0+ first, then Feather Memory 0.2.2 (Feather Memory depends on Star Feather and will not load if Star Feather is disabled).
 2. If an explicit `plugin_set` is used, it must include `feather_memory`.
 3. Memory is on by default. Send `/羽忆 绑定` in private chat and enter the code in the "羽忆·拾羽馆" plugin page.
-4. Administrators should set `api_admin_usernames` to their Dashboard username to use the group memory page.
+4. Administrators should set `api_admin_usernames` to their Dashboard username to use the Group Memory and Member Memory pages; group memory is isolated by `platform:escaped_group_id`, and member memory lists personal-scope counts/status with disable and clear actions (contents are hidden by default until `api_admin_view_member_memories` is enabled).
 
 **Dependencies**: no third-party Python runtime dependencies; standard library and AstrBot host APIs only. Frontend source lives in `webui/`, built assets in `views/feather-memory/`.
 
@@ -92,13 +93,14 @@ Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`
 - Daily tags have five fields: `tag_key=daily_fortune`, `label=今日牌运`, `value`, `day_key`, `expires_at`; `expires_at` must parse, be after the event time and within 48 hours.
 - Logs never record memory content or raw questions; WebUI error messages contain no content.
 - Clear deletes personal memories, readings and tags and writes `cleared_at`; disable writes a `disabled_at` tombstone so old events never revive.
+- Admins can review member personal-scope counts and status on the Member Memory page and disable or clear them; contents stay hidden unless `api_admin_view_member_memories` is explicitly enabled.
 
 ## 🤍 Technical Details
 
 - **Layers**: `main.py` only wires registration and commands; `adapters/` is the only business layer importing `astrbot` (service adapter/WebUI/host/SQLite/file contract); the root `service_protocol.py` is the sole exception required for host contract discovery (`@service_contract` and type declarations only); `app/` and `core/` are pure Python.
 - **Service contract**: `contract/feather-memory/__init__.pyi` type stub; `adapters/memory_service.py` declares `@service_contract("feather-memory")` and provides it during `initialize()`; four async methods: `get_service_state`, `get_user_state`, `submit_reading`, `read_context`.
 - **Storage**: SQLite WAL, schema v5: `users`, `group_scopes`, `memories`, `readings`, `suppressed_topics`, `memory_tags`, `webui_identity_bindings`, `webui_binding_codes`, `meta`; scoped tables carry `scope_type+scope_key`; v3 data migrates as `private`, v4 databases drop the retired `exports` table; WebUI export produces JSON in the browser only and writes no server files.
-- **WebUI security**: Dashboard login + identity binding + 5-minute CSRF token; dangerous operations (personal delete, group clear) need a one-time nonce; admin/group endpoints require a non-empty `api_admin_usernames` whitelist; `webui_enabled=false` disables writes immediately.
+- **WebUI security**: Dashboard login + identity binding + 5-minute CSRF token; dangerous operations (personal delete, group clear, member clear) need a one-time nonce; admin/group/member endpoints require a non-empty `api_admin_usernames` whitelist, and member content viewing additionally requires `api_admin_view_member_memories`; `webui_enabled=false` disables writes immediately.
 - **File fallback**: the four v1 objects remain frozen; the service path keeps private files updated; group memory and daily tags never fall back to files.
 - **Tests**: `python -m ruff check .`, `python -m mypy .`, `python -m pytest`; frontend `cd webui && npm run typecheck && npm run build`.
 

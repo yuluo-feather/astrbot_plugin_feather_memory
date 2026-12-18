@@ -347,6 +347,51 @@ def test_group_clear_and_exports_admin_payloads(service, clock):
     assert payload["tags"][0]["tag_key"] == "daily_fortune"
 
 
+def test_admin_member_governance_payload_disable_and_clear(service, clock):
+    _activate(service)
+    service.enable(OTHER)
+    service.submit_reading_service(USER, _event("01JADM1", USER, topic_key="工作"), True)
+    service.submit_reading_service(OTHER, _event("01JADM2", OTHER, topic_key="感情"), True)
+    service.submit_reading_service(
+        USER, _event("01JADMG", USER, scope="group", topic_key="工作",
+                     group_id=GROUP_A), False)
+    service.remember(USER, "偏好 温柔")
+    service.remember(OTHER, "偏好 简洁")
+    service.submit_reading_service(USER, _daily(), True)
+
+    members = {item["user_key"]: item for item in service.admin_members_payload()}
+    assert set(members) >= {USER, OTHER}
+    assert members[USER]["memories"] == 1
+    assert members[USER]["topics"] == 1
+    assert members[USER]["tags"] == 1
+    assert members[OTHER]["memories"] == 1
+    assert members[OTHER]["topics"] == 1
+    assert members[OTHER]["tags"] == 0
+    assert service.admin_member_memories(USER)[0]["content"] == "温柔"
+    assert service.admin_member_topics(USER)[0]["topic"] == "工作"
+    assert service.admin_member_tags(USER)[0]["tag_key"] == "daily_fortune"
+
+    disabled = service.admin_disable_member(OTHER)
+    assert disabled is not None and disabled[1] == []
+    assert service.get_user_state_service(OTHER)["enabled"] is False
+    assert service.store.count_memories(OTHER) == 1
+    assert service.read_context_service(OTHER) is None
+    assert service.submit_reading_service(
+        OTHER, _event("01JADM3", OTHER), True)["reason"] in ("disabled", "stale")
+
+    cleared = service.admin_clear_member(USER)
+    assert cleared is not None and cleared[1] == []
+    assert service.store.count_memories(USER) == 0
+    assert service.admin_member_topics(USER) == []
+    assert service.admin_member_tags(USER) == []
+    assert service.store.get_user(USER)["cleared_at"]
+    groups = service.admin_groups_payload()
+    assert len(groups) == 1 and groups[0]["group_key"] == GROUP_A
+    assert groups[0]["topics"] == 1
+    assert service.admin_disable_member("aiocqhttp:missing") is None
+    assert service.admin_clear_member("aiocqhttp:missing") is None
+
+
 def test_update_user_settings(service):
     _activate(service)
     result = service.update_user_settings(USER, auto_history=False)

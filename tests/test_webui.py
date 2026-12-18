@@ -39,12 +39,16 @@ class FakeContext:
 class Harness:
     def __init__(self, service: MemoryService, username: str | None = "alice", *,
                  admin_usernames: tuple[str, ...] = (),
-                 webui_enabled=None):
+                 webui_enabled=None,
+                 view_member_memories: bool | None = None):
         self.request = FakeRequest(username)
         self.api = FeatherMemoryWebApi(
             service,
             admin_usernames=admin_usernames,
             webui_enabled=webui_enabled,
+            view_member_memories=(
+                (lambda: view_member_memories)
+                if view_member_memories is not None else None),
             request_provider=lambda: self.request,
         )
 
@@ -93,6 +97,12 @@ def test_register_registers_expected_routes(active_service):
         "/feather_memory/v1/me/export",
         "/feather_memory/v1/admin/groups",
         "/feather_memory/v1/admin/groups/<group_key>/clear",
+        "/feather_memory/v1/admin/members",
+        "/feather_memory/v1/admin/members/<user_key>/memories",
+        "/feather_memory/v1/admin/members/<user_key>/topics",
+        "/feather_memory/v1/admin/members/<user_key>/tags",
+        "/feather_memory/v1/admin/members/<user_key>/disable",
+        "/feather_memory/v1/admin/members/<user_key>/clear",
         "/feather_memory/v1/webui/binding",
         "/feather_memory/v1/webui/binding/unbind",
         "/feather_memory/v1/ui/csrf",
@@ -384,6 +394,87 @@ def test_admin_endpoints_fail_closed_without_whitelist(active_service):
     assert service.read_context_service(USER, "group", GROUP) is None
 
 
+def test_admin_member_governance_and_view_gate(active_service):
+    service = active_service
+    service.enable(OTHER)
+    service.remember(OTHER, "偏好 简洁")
+
+    no_admin = Harness(service, username="root")
+    status, _ = no_admin.call(no_admin.api.h_admin_members)
+    assert status == 403
+    non_admin = Harness(service, username="alice", admin_usernames=("root",))
+    status, _ = non_admin.call(non_admin.api.h_admin_members)
+    assert status == 403
+
+    admin = Harness(service, username="root", admin_usernames=("root",))
+    status, payload = admin.call(admin.api.h_capabilities)
+    assert status == "ok"
+    assert payload["data"]["view_member_memories"] is False
+    assert "admin.member.clear" in payload["data"]["nonce_required"]
+    status, payload = admin.call(admin.api.h_admin_members)
+    assert status == "ok"
+    items = {item["user_key"]: item for item in payload["data"]["items"]}
+    assert items[USER]["memories"] == 1
+    assert items[OTHER]["memories"] == 1
+
+    # 默认关闭正文查看：管理员只能看计数，内容端点返回 403。
+    status, payload = admin.call(admin.api.h_admin_member_memories, USER)
+    assert status == 403 and payload["error"] == "Forbidden"
+
+    viewer = Harness(service, username="root", admin_usernames=("root",),
+                     view_member_memories=True)
+    status, payload = viewer.call(viewer.api.h_capabilities)
+    assert status == "ok"
+    assert payload["data"]["view_member_memories"] is True
+    status, payload = viewer.call(viewer.api.h_admin_member_memories, USER)
+    assert status == "ok"
+    assert payload["data"]["items"][0]["content"] == "温柔一点"
+    status, payload = viewer.call(
+        viewer.api.h_admin_member_memories, quote(USER, safe=""))
+    assert status == "ok"
+    assert payload["data"]["items"][0]["content"] == "温柔一点"
+    status, payload = viewer.call(viewer.api.h_admin_member_topics, USER)
+    assert status == "ok" and payload["data"]["items"] == []
+    status, payload = viewer.call(viewer.api.h_admin_member_tags, USER)
+    assert status == "ok" and payload["data"]["items"] == []
+    status, _ = viewer.call(viewer.api.h_admin_member_topics, "aiocqhttp:none")
+    assert status == 404
+
+    token = viewer.csrf("root")
+    status, _ = viewer.call(viewer.api.h_admin_member_disable, OTHER)
+    assert status == 403
+    blocked = Harness(service, username="root", admin_usernames=("root",),
+                      view_member_memories=True, webui_enabled=lambda: False)
+    status, _ = blocked.call(
+        blocked.api.h_admin_member_disable, OTHER,
+        body={"csrf_token": blocked.csrf("root")})
+    assert status == 403
+
+    status, payload = viewer.call(
+        viewer.api.h_admin_member_disable, OTHER,
+        body={"csrf_token": token})
+    assert status == "ok", payload
+    assert payload["data"]["disabled"] is True
+    assert payload["data"]["failures"] == []
+    assert service.user_state(OTHER)["enabled"] == 0
+
+    status, _ = viewer.call(
+        viewer.api.h_admin_member_clear, USER, body={"csrf_token": token})
+    assert status == 403
+    status, payload = viewer.call(
+        viewer.api.h_nonce,
+        body={"action": "admin.member.clear", "target": USER,
+              "csrf_token": token})
+    nonce = payload["data"]["nonce"]
+    status, payload = viewer.call(
+        viewer.api.h_admin_member_clear, USER,
+        body={"csrf_token": token, "nonce": nonce})
+    assert status == "ok", payload
+    assert payload["data"]["cleared"] is True
+    assert service.user_state(USER)["cleared_at"]
+    assert service.store.count_memories(USER) == 0
+
+
 def test_bad_inputs_validation(active_service):
     alice = Harness(active_service)
     alice.bind_alice(USER)
@@ -422,7 +513,7 @@ def test_frontend_page_contract():
                           "window.open", "target=\"_blank\""):
             assert forbidden not in text
     router = (ROOT / "webui" / "src" / "router.ts").read_text(encoding="utf-8")
-    for path in ("/overview", "/memories", "/groups", "/topics",
+    for path in ("/overview", "/memories", "/groups", "/members", "/topics",
                  "/settings", "/export"):
         assert path in router
     assert "createWebHashHistory" in router
@@ -431,6 +522,7 @@ def test_frontend_page_contract():
     # 插件页桥接层会逐段编码，前端不得再对群键 encodeURIComponent。
     assert "encodeURIComponent(" not in feather
     assert "v1/admin/groups/${key}/" in feather
+    assert "v1/admin/members/${key}/" in feather
 
     # 前端 JSON 输出不接触 cookies/localStorage。
     for source in (ROOT / "webui" / "src").rglob("*.ts"):

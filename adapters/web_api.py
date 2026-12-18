@@ -15,7 +15,7 @@ from ..app.webui_security import WebUIError, WebUISecurity
 from ..core.identity import is_valid_group_key
 from .host import PLUGIN_NAME, logger
 
-NONCE_ACTIONS = ("me.memory.delete", "admin.group.clear")
+NONCE_ACTIONS = ("me.memory.delete", "admin.group.clear", "admin.member.clear")
 
 
 def _required_text(value: object, name: str, *, limit: int = 256) -> str:
@@ -53,11 +53,13 @@ class FeatherMemoryWebApi:
     def __init__(self, service: MemoryService, *,
                  admin_usernames: tuple[str, ...] = (),
                  webui_enabled: Callable[[], bool] | None = None,
+                 view_member_memories: Callable[[], bool] | None = None,
                  security: WebUISecurity | None = None,
                  request_provider: Callable[[], Any] | None = None) -> None:
         self._service = service
         self._admin_usernames = tuple(admin_usernames)
         self._webui_enabled = webui_enabled or (lambda: True)
+        self._view_member_memories = view_member_memories or (lambda: False)
         self._security = security or WebUISecurity(service.clock)
         self._request_provider = request_provider
 
@@ -89,6 +91,11 @@ class FeatherMemoryWebApi:
     def _require_webui(self) -> None:
         if not self._webui_enabled():
             raise WebUIError(403, "Forbidden", "webui writes are disabled")
+
+    def _require_view_member_memories(self) -> None:
+        if not self._view_member_memories():
+            raise WebUIError(
+                403, "Forbidden", "viewing member memories is disabled")
 
     async def _body(self) -> Mapping[str, object]:
         body = await self._proxy().json(default={})
@@ -177,6 +184,23 @@ class FeatherMemoryWebApi:
             (f"{prefix}/admin/groups/<group_key>/clear",
              self.h_admin_group_clear, ["POST"],
              "Feather Memory admin clear group"),
+            (f"{prefix}/admin/members", self.h_admin_members, ["GET"],
+             "Feather Memory admin members"),
+            (f"{prefix}/admin/members/<user_key>/memories",
+             self.h_admin_member_memories, ["GET"],
+             "Feather Memory admin member memories"),
+            (f"{prefix}/admin/members/<user_key>/topics",
+             self.h_admin_member_topics, ["GET"],
+             "Feather Memory admin member topics"),
+            (f"{prefix}/admin/members/<user_key>/tags",
+             self.h_admin_member_tags, ["GET"],
+             "Feather Memory admin member tags"),
+            (f"{prefix}/admin/members/<user_key>/disable",
+             self.h_admin_member_disable, ["POST"],
+             "Feather Memory admin disable member"),
+            (f"{prefix}/admin/members/<user_key>/clear",
+             self.h_admin_member_clear, ["POST"],
+             "Feather Memory admin clear member"),
             (f"{prefix}/webui/binding", self.h_binding_status, ["GET"],
              "Feather Memory binding status"),
             (f"{prefix}/webui/binding", self.h_bind, ["POST"],
@@ -199,6 +223,8 @@ class FeatherMemoryWebApi:
                 "webui_enabled": bool(self._webui_enabled()),
                 "admin": self._is_admin(username),
                 "admin_configured": bool(self._admin_usernames),
+                "view_member_memories": bool(
+                    self._is_admin(username) and self._view_member_memories()),
                 "bound": bool(binding.get("bound")),
                 "csrf_required": True,
                 "nonce_required": list(NONCE_ACTIONS),
@@ -458,6 +484,100 @@ class FeatherMemoryWebApi:
             if not self._service.admin_clear_group(key):
                 raise WebUIError(404, "NotFound", "group not found")
             return {"group_key": key, "cleared": True}
+        return await self._run(operation)
+
+    # ---- admin member endpoints ---------------------------------------
+
+    @staticmethod
+    def _member_key(user_key: str, service: MemoryService) -> str:
+        key = _required_text(user_key, "user_key", limit=512)
+        if not service.admin_member_exists(key):
+            decoded = unquote(key)
+            if decoded != key and service.admin_member_exists(decoded):
+                key = decoded
+        return key
+
+    def _require_member(self, user_key: str) -> str:
+        key = self._member_key(user_key, self._service)
+        if not self._service.admin_member_exists(key):
+            raise WebUIError(404, "NotFound", "member not found")
+        return key
+
+    async def h_admin_members(self) -> object:
+        def operation() -> object:
+            username = self._username()
+            self._require_admin(username)
+            return {"items": self._service.admin_members_payload()}
+        return await self._run(operation)
+
+    async def h_admin_member_memories(self, user_key: str) -> object:
+        def operation() -> object:
+            username = self._username()
+            self._require_admin(username)
+            self._require_view_member_memories()
+            key = self._require_member(user_key)
+            return {"items": self._service.admin_member_memories(key)}
+        return await self._run(operation)
+
+    async def h_admin_member_topics(self, user_key: str) -> object:
+        def operation() -> object:
+            username = self._username()
+            self._require_admin(username)
+            self._require_view_member_memories()
+            key = self._require_member(user_key)
+            return {"items": self._service.admin_member_topics(key)}
+        return await self._run(operation)
+
+    async def h_admin_member_tags(self, user_key: str) -> object:
+        def operation() -> object:
+            username = self._username()
+            self._require_admin(username)
+            self._require_view_member_memories()
+            key = self._require_member(user_key)
+            return {"items": self._service.admin_member_tags(key)}
+        return await self._run(operation)
+
+    async def h_admin_member_disable(self, user_key: str) -> object:
+        async def operation() -> object:
+            username = self._username()
+            self._require_admin(username)
+            self._require_webui()
+            body = await self._body()
+            self._require_csrf(username, body)
+            key = self._require_member(user_key)
+            result = self._service.admin_disable_member(key)
+            if result is None:
+                raise WebUIError(404, "NotFound", "member not found")
+            removed, failures = result
+            return {
+                "user_key": key,
+                "disabled": True,
+                "removed_events": removed,
+                "failures": failures,
+            }
+        return await self._run(operation)
+
+    async def h_admin_member_clear(self, user_key: str) -> object:
+        async def operation() -> object:
+            username = self._username()
+            self._require_admin(username)
+            self._require_webui()
+            body = await self._body()
+            self._require_csrf(username, body)
+            key = self._require_member(user_key)
+            self._security.consume_nonce(
+                username, action="admin.member.clear", target=key,
+                nonce=body.get("nonce"))
+            result = self._service.admin_clear_member(key)
+            if result is None:
+                raise WebUIError(404, "NotFound", "member not found")
+            removed, failures = result
+            return {
+                "user_key": key,
+                "cleared": True,
+                "removed_events": removed,
+                "failures": failures,
+            }
         return await self._run(operation)
 
 

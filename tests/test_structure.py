@@ -84,6 +84,7 @@ def test_conf_schema_defaults_enabled() -> None:
     assert items["group_enabled"]["default"] is True
     assert items["daily_tag_enabled"]["default"] is True
     assert schema["api_admin_usernames"]["default"] == []
+    assert schema["api_admin_view_member_memories"]["default"] is False
     assert schema["webui_enabled"]["default"] is True
 
 

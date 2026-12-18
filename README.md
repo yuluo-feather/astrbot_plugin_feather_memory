@@ -25,7 +25,7 @@
 - 👥 **群聊记忆**：群聊占卜进入独立群作用域（`platform_id:escaped_group_id`），只注入本群 context；个人记忆不进群，群记忆不出群；成员个人关闭不影响群作用域。
 - 🏷️ **今日牌运标签**：服务通道每日牌运写入「今日牌运」标签，按星羽“今天”时区次日 00:00 过期；不进入长期主题与显式记忆。
 - ✨ **默认开启**：`memory.enabled` / `memory.auto_enroll` / `memory.group_enabled` / `memory.daily_tag_enabled` 默认开启；新用户首次私聊普通占卜收到一次提示，下一次自动登记；可随时 `/羽忆 关闭`。
-- 🖥️ **控制台**：插件详情页「羽忆·拾羽馆」提供总览、我的记忆、群记忆（仅管理员）、近期主题、设置与隐私、导出六页；个人管理需 `/羽忆 绑定` 一次性绑定码。
+- 🖥️ **控制台**：插件详情页「羽忆·拾羽馆」提供总览、我的记忆、群记忆（仅管理员）、成员记忆（仅管理员）、近期主题、设置与隐私、导出七页；个人管理需 `/羽忆 绑定` 一次性绑定码。管理员可在「成员记忆」页查看成员个人作用域的计数与状态，并停用或清空。
 - 🔁 **可撤销**：`/羽忆 关闭` 停止记录并写墓碑；`/羽忆 清空 确认` 删除个人数据。
 - 🧩 **双通道**：AstrBot 4.30.4+ 下以插件服务 `feather-memory` 为主通道；旧文件契约 v1（`_shared/feather_memory/v1`）保留为私聊个人记忆兜底。
 - 🔐 **隐私边界**：不保存原话与原始问题；记忆正文只进本机 SQLite；日志不记录正文；群聊与每日标签只在服务通道工作。
@@ -67,7 +67,8 @@
 | `memory.daily_tag_enabled` | bool | `true` | 今日牌运标签；次日 00:00 过期。仅服务通道生效。 |
 | `context.min_topic_count` | int | `1` | 近期主题进入上下文的最低出现次数。 |
 | `reply.flavor` | bool | `true` | 成功回复末尾加「本羽」尾巴；错误与用法保持中性。 |
-| `api_admin_usernames` | list | `[]` | 管理员 API 白名单；为空时管理员 / 群端点 fail-closed。 |
+| `api_admin_usernames` | list | `[]` | 管理员 API 白名单（Dashboard 登录用户名，不是 QQ 号）；为空时管理员 / 群 / 成员端点 fail-closed。 |
+| `api_admin_view_member_memories` | bool | `false` | 允许管理员查看成员个人记忆正文；关闭时管理员「成员记忆」页只显示计数与状态，可停用/清空。 |
 | `webui_enabled` | bool | `true` | 关闭后 WebUI 只读，写端点返回 403。 |
 
 星羽塔罗侧（`>=0.12.0,<1`）使用默认值即可：`memory.feed_enabled` / `memory.context_enabled` / `memory.group_enabled` / `memory.daily_tag_enabled` 默认 `true`，`memory.transport` 默认 `auto`。
@@ -79,7 +80,7 @@
 1. 先安装并启用星羽塔罗 0.12.0+，再安装羽忆 0.2.2（羽忆在 `metadata.yaml` 声明对星羽的依赖，星羽未启用时羽忆不会加载）。
 2. 如使用显式 `plugin_set`，必须包含 `feather_memory`。
 3. 默认已开启记忆；私聊发送 `/羽忆 绑定` 获取一次性绑定码，在插件详情页「羽忆·拾羽馆」输入即可管理个人记忆。
-4. 管理员请在插件配置 `api_admin_usernames` 填入 Dashboard 用户名，群记忆页才可用；群记忆按 `平台:转义后的群 ID` 隔离显示。
+4. 管理员请在插件配置 `api_admin_usernames` 填入 Dashboard 用户名，群记忆页与成员记忆页才可用；群记忆按 `平台:转义后的群 ID` 隔离显示，成员记忆按个人作用域显示计数、状态并支持停用/清空（默认不显示正文，可由 `api_admin_view_member_memories` 显式开启）。
 
 **依赖**：无第三方 Python 运行时依赖，只使用标准库与 AstrBot 宿主 API。前端源码在 `webui/`，构建产物在 `views/feather-memory/`。
 
@@ -92,13 +93,14 @@
 - 今日标签只以 `tag_key=daily_fortune`、`label=今日牌运`、`value`、`day_key`、`expires_at` 五字段展示；`expires_at` 必须可解析、晚于事件时间且不超过 48 小时。
 - 日志不记录记忆正文与原始问题；WebUI 返回的错误消息不包含正文。
 - 清空删除个人记忆、占卜记录与标签，并写 `cleared_at`；停用写 `disabled_at` 墓碑，旧事件不会复活。
+- 管理员可通过「成员记忆」页查看各成员个人作用域的计数与状态，并停用或清空；默认不展示正文，显式开启 `api_admin_view_member_memories` 后才可查看正文。
 
 ## 🤍 技术实现
 
 - **入口与分层**：`main.py` 只做注册与命令转接；`adapters/` 是唯一 import `astrbot` 的业务层（插件服务调用 / WebUI 路由 / 宿主适配 / SQLite / 文件契约），根目录 `service_protocol.py` 是宿主发现插件服务契约所需的唯一例外（只放 `@service_contract` 与类型声明）；`app/` 与 `core/` 为纯 Python。
 - **服务契约**：`contract/feather-memory/__init__.pyi` 类型 stub；`adapters/memory_service.py` 用 `@service_contract("feather-memory")` 声明并在 `initialize()` 内 `provide`；四个 async 方法 `get_service_state` / `get_user_state` / `submit_reading` / `read_context`。
 - **存储**：SQLite WAL，schema v5：`users`、`group_scopes`、`memories`、`readings`、`suppressed_topics`、`memory_tags`、`webui_identity_bindings`、`webui_binding_codes`、`meta`；作用域表带 `scope_type+scope_key`，v3 旧数据迁移为 `private`，v4 旧库删除废弃的 `exports` 表；WebUI 导出仅在浏览器内生成 JSON，不写服务器文件。
-- **WebUI 安全**：Dashboard 登录 + 身份绑定 + 5 分钟 CSRF token；危险操作（个人删除、群清理）需一次性 nonce；管理员/群端点要求非空 `api_admin_usernames` 白名单；`webui_enabled=false` 即时关闭写端点。
+- **WebUI 安全**：Dashboard 登录 + 身份绑定 + 5 分钟 CSRF token；危险操作（个人删除、群清理、成员清理）需一次性 nonce；管理员/群/成员端点要求非空 `api_admin_usernames` 白名单，成员正文查看另需 `api_admin_view_member_memories`；`webui_enabled=false` 即时关闭写端点。
 - **文件兜底**：`_shared/feather_memory/v1/` 四个对象字段语义冻结；服务路径继续维护私聊文件，群聊与每日标签永不回退文件。
 - **测试**：`python -m ruff check .`、`python -m mypy .`、`python -m pytest`；前端 `cd webui && npm run typecheck && npm run build`。
 

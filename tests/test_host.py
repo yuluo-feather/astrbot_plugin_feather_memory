@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from data.plugins.astrbot_plugin_feather_memory.adapters.host import (
+    api_admin_view_member_memories,
     auto_enroll,
     command_argument,
     flavor_enabled,
@@ -132,3 +133,12 @@ def test_flavor_config():
     assert flavor_enabled({"reply": {}}) is True
     assert flavor_enabled({}) is True
     assert flavor_enabled(None) is True
+
+
+def test_admin_view_member_memories_config():
+    assert api_admin_view_member_memories(
+        {"api_admin_view_member_memories": True}) is True
+    assert api_admin_view_member_memories(
+        {"api_admin_view_member_memories": False}) is False
+    assert api_admin_view_member_memories({}) is False
+    assert api_admin_view_member_memories(None) is False

@@ -1415,6 +1415,55 @@ class MemoryService:
         with self._state_transition():
             return self.store.clear_group_data(group_key, now)
 
+    # ---- admin member personal-scope governance ------------------------
+
+    def admin_member_exists(self, user_key: str) -> bool:
+        return self.store.get_user(user_key) is not None
+
+    def admin_members_payload(self) -> list[dict]:
+        users = sorted(
+            self.store.all_users(),
+            key=lambda row: (row.get("updated_at") or "", row["user_key"]),
+            reverse=True,
+        )
+        result = []
+        for user in users:
+            user_key = user["user_key"]
+            result.append({
+                "user_key": user_key,
+                "enabled": bool(user["enabled"]),
+                "auto_history": bool(user["auto_history"]),
+                "store_topic": bool(user["store_topic"]),
+                "memories": self.store.count_memories(user_key),
+                "topics": len(self.list_topics_payload(user_key)),
+                "tags": len(self.list_tags_payload(user_key)),
+                "last_reading_at": self.store.last_reading_at(user_key),
+                "created_at": user["created_at"],
+                "updated_at": user["updated_at"],
+                "cleared_at": user["cleared_at"],
+                "disabled_at": user["disabled_at"],
+            })
+        return result
+
+    def admin_member_memories(self, user_key: str) -> list[dict]:
+        return self.list_memories_payload(user_key)
+
+    def admin_member_topics(self, user_key: str) -> list[dict]:
+        return self.list_topics_payload(user_key)
+
+    def admin_member_tags(self, user_key: str) -> list[dict]:
+        return self.list_tags_payload(user_key)
+
+    def admin_disable_member(self, user_key: str) -> tuple[int, list[str]] | None:
+        if not self.admin_member_exists(user_key):
+            return None
+        return self.disable(user_key)
+
+    def admin_clear_member(self, user_key: str) -> tuple[int, list[str]] | None:
+        if not self.admin_member_exists(user_key):
+            return None
+        return self.clear(user_key)
+
     # ---- webui identity binding ---------------------------------------
 
     def create_binding_code(self, user_key: str) -> str:

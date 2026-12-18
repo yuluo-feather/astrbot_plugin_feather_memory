@@ -27,7 +27,7 @@
 - 今日牌运只做当日标签，按星羽“今天”时区次日 00:00 过期，不进入长期主题或显式记忆。
 - 不保存原话与原始占卜问题；记忆正文只存在羽忆自己的 SQLite。
 - 默认开启，新用户首次私聊普通占卜提示一次；随时 `/羽忆 关闭` 或 `/羽忆 清空 确认`。
-- 插件详情页「羽忆·拾羽馆」支持个人记忆、群记忆（管理员）、近期主题、今日标签、设置与导出。
+- 插件详情页「羽忆·拾羽馆」支持个人记忆、群记忆（管理员）、成员记忆（管理员，查看计数/状态并停用/清空）、近期主题、今日标签、设置与导出。
 
 ## 命令
 
@@ -49,7 +49,7 @@
 - AstrBot 若使用显式 `plugin_set` 列表，必须包含 `feather_memory`。
 - 需要 AstrBot 4.30.4+ 与星羽塔罗 0.12.0+；羽忆在 `metadata.yaml` 声明依赖星羽，星羽未启用时羽忆不会加载。
 - 默认开启记忆（`memory.enabled` / `auto_enroll` / `group_enabled` / `daily_tag_enabled` 均为 `true`）；星羽侧默认开启投递与注入，`memory.transport` 默认 `auto`。
-- 使用 WebUI 个人页前在私聊发送 `/羽忆 绑定`；管理员群记忆页需配置非空 `api_admin_usernames`。
+- 使用 WebUI 个人页前在私聊发送 `/羽忆 绑定`；管理员群记忆页与成员记忆页需配置非空 `api_admin_usernames`（Dashboard 登录用户名，不是 QQ 号）。
 - 旧宿主（AstrBot <4.30.4）请使用 0.1.x。
 
 ## 隐私说明
@@ -72,7 +72,8 @@
 | `memory.auto_enroll` | `true` | 新用户首次私聊普通占卜提示一次，下一次自动登记 |
 | `memory.group_enabled` | `true` | 群聊记忆总开关；按群隔离；仅服务通道 |
 | `memory.daily_tag_enabled` | `true` | 今日牌运标签；次日 00:00 过期；仅服务通道 |
-| `api_admin_usernames` | `[]` | 管理 API 白名单；为空时管理员 / 群端点不可用 |
+| `api_admin_usernames` | `[]` | 管理 API 白名单（Dashboard 登录用户名）；为空时管理员 / 群 / 成员端点不可用 |
+| `api_admin_view_member_memories` | `false` | 允许管理员查看成员个人记忆正文；默认仅显示计数与状态，可停用/清空 |
 | `webui_enabled` | `true` | 关闭后 WebUI 只读 |
 
 ## 数据与卸载

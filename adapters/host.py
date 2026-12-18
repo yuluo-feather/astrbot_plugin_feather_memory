@@ -33,6 +33,7 @@ __all__ = [
     "TICK_SECONDS",
     "auto_enroll",
     "api_admin_usernames",
+    "api_admin_view_member_memories",
     "build_service",
     "command_argument",
     "daily_tag_enabled",
@@ -116,6 +117,17 @@ def api_admin_usernames(config: AstrBotConfig | None) -> list[str]:
         return []
     return [str(item).strip() for item in raw
             if isinstance(item, str) and item.strip()]
+
+
+def api_admin_view_member_memories(config: AstrBotConfig | None) -> bool:
+    """管理员页是否可查看成员个人记忆正文；缺省关闭（只看计数与清理）。"""
+    try:
+        value = config or {}
+    except AttributeError:
+        return False
+    if not isinstance(value, dict):
+        return False
+    return bool(value.get("api_admin_view_member_memories", False))
 
 
 def min_topic_count(config: AstrBotConfig | None) -> int:

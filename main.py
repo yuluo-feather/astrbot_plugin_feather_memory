@@ -17,6 +17,7 @@ from .adapters.host import (
     Context,
     Star,
     api_admin_usernames,
+    api_admin_view_member_memories,
     build_service,
     command_argument,
     filter,
@@ -70,6 +71,7 @@ class FeatherMemoryPlugin(Star):
                 self.service,
                 admin_usernames=tuple(api_admin_usernames(self.config)),
                 webui_enabled=lambda: webui_enabled(self.config),
+                view_member_memories=lambda: api_admin_view_member_memories(self.config),
             )
             if self._webui.register(self.context):
                 logger.info("[羽忆] 已注册 WebUI 控制台后端 /feather_memory/v1/*")

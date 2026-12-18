@@ -62,8 +62,14 @@
       "type": "string"
     },
     "default": [],
-    "description": "管理 API 用户名白名单",
-    "hint": "为空时任意 Dashboard 登录用户可访问自己的个人端点，但管理员/群端点与危险操作写端点不可用（fail-closed）；非空时只允许名单内用户名访问管理员/群端点。"
+    "description": "管理 API 用户名白名单（Dashboard 登录用户名，不是 QQ 号）",
+    "hint": "为空时任意 Dashboard 登录用户可访问自己的个人端点，但管理员/群端点与危险操作写端点不可用（fail-closed）；非空时只允许名单内 Dashboard 用户名访问管理员/群/成员治理端点。"
+  },
+  "api_admin_view_member_memories": {
+    "type": "bool",
+    "default": false,
+    "description": "允许管理员查看成员个人记忆正文",
+    "hint": "关闭时管理员「成员记忆」页只显示各成员个人作用域的计数与状态，并可停用/清空；开启后管理员还可查看成员的主动记忆、近期主题与今日标签正文。仅对 api_admin_usernames 名单内用户生效。修改后需要重载插件。"
   },
   "webui_enabled": {
     "type": "bool",

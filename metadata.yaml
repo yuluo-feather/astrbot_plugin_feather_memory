@@ -24,7 +24,7 @@ views:
   - name: feather-memory
     target: plugin_page
     title: 羽忆·拾羽馆
-    description: 翻看个人记忆与群记忆（管理员）、近期主题、今日牌语、开关与导出。
+    description: 翻看个人记忆、群记忆与成员记忆（管理员）、近期主题、今日牌语、开关与导出。
 tags:
   - 记忆
   - 塔罗
