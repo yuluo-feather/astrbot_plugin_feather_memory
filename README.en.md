@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/yuluo-feather/astrbot_plugin_feather_memory/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-ffb3d9" alt="License: AGPL v3"/></a>
   <a href="https://astrbot.app"><img src="https://img.shields.io/badge/AstrBot-Plugin-ff9ecb" alt="AstrBot Plugin"/></a>
-  <img src="https://img.shields.io/badge/version-v0.2.2-f8a5c2" alt="v0.2.2"/>
+  <img src="https://img.shields.io/badge/version-v0.2.3-f8a5c2" alt="v0.2.3"/>
 </p>
 
 <p align="center">🪶 ✨ 🌸 💫 📝</p>
@@ -77,7 +77,7 @@ Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`
 
 > ⚠️ **Requirements**: Python 3.12+, AstrBot **4.30.4 or later (<5)**, and **Star Feather Tarot 0.12.0 or later (<1)**. Use 0.1.x on older hosts.
 
-1. Install and enable Star Feather Tarot 0.12.0+ first, then Feather Memory 0.2.2 (Feather Memory depends on Star Feather and will not load if Star Feather is disabled).
+1. Install and enable Star Feather Tarot 0.12.0+ first, then Feather Memory 0.2.3 (Feather Memory depends on Star Feather and will not load if Star Feather is disabled).
 2. If an explicit `plugin_set` is used, it must include `feather_memory`.
 3. Memory is on by default. Send `/羽忆 绑定` in private chat and enter the code in the "羽忆·拾羽馆" plugin page.
 4. Administrators should set `api_admin_usernames` to their Dashboard username to use the Group Memory and Member Memory pages; group memory is isolated by `platform:escaped_group_id`, and member memory lists personal-scope counts/status with disable and clear actions (contents are hidden by default until `api_admin_view_member_memories` is enabled).
@@ -105,6 +105,13 @@ Star Feather (`>=0.12.0,<1`) defaults work out of the box: `memory.feed_enabled`
 - **Tests**: `python -m ruff check .`, `python -m mypy .`, `python -m pytest`; frontend `cd webui && npm run typecheck && npm run build`.
 
 ## 📜 Changelog
+
+#### v0.2.3
+
+- Added the admin "Member Memories" page: view member personal scope counts and status, and disable or clear them; viewing member memory content requires enabling the new `api_admin_view_member_memories` option (off by default).
+- Fixed some group keys being double-encoded in the admin group memory page, which prevented those groups from opening.
+- Export now produces JSON in the browser only and no longer writes server files; the retired export table is removed automatically on upgrade.
+- Fixed several reliability and security issues: rollback when binding fails, a Windows race on first lock-file creation, and action validation for one-time WebUI confirmations.
 
 #### v0.2.2
 

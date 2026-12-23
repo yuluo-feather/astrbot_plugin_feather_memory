@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/yuluo-feather/astrbot_plugin_feather_memory/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-ffb3d9" alt="License: AGPL v3"/></a>
   <a href="https://astrbot.app"><img src="https://img.shields.io/badge/AstrBot-Plugin-ff9ecb" alt="AstrBot Plugin"/></a>
-  <img src="https://img.shields.io/badge/version-v0.2.2-f8a5c2" alt="v0.2.2"/>
+  <img src="https://img.shields.io/badge/version-v0.2.3-f8a5c2" alt="v0.2.3"/>
 </p>
 
 <p align="center">🪶 ✨ 🌸 💫 📝</p>
@@ -77,7 +77,7 @@
 
 > ⚠️ **运行环境要求**：Python 3.12+，AstrBot **4.30.4 及以上（<5）**；依赖 **星羽塔罗 0.12.0 及以上（<1）**。旧宿主请使用 0.1.x。
 
-1. 先安装并启用星羽塔罗 0.12.0+，再安装羽忆 0.2.2（羽忆在 `metadata.yaml` 声明对星羽的依赖，星羽未启用时羽忆不会加载）。
+1. 先安装并启用星羽塔罗 0.12.0+，再安装羽忆 0.2.3（羽忆在 `metadata.yaml` 声明对星羽的依赖，星羽未启用时羽忆不会加载）。
 2. 如使用显式 `plugin_set`，必须包含 `feather_memory`。
 3. 默认已开启记忆；私聊发送 `/羽忆 绑定` 获取一次性绑定码，在插件详情页「羽忆·拾羽馆」输入即可管理个人记忆。
 4. 管理员请在插件配置 `api_admin_usernames` 填入 Dashboard 用户名，群记忆页与成员记忆页才可用；群记忆按 `平台:转义后的群 ID` 隔离显示，成员记忆按个人作用域显示计数、状态并支持停用/清空（默认不显示正文，可由 `api_admin_view_member_memories` 显式开启）。
@@ -105,6 +105,13 @@
 - **测试**：`python -m ruff check .`、`python -m mypy .`、`python -m pytest`；前端 `cd webui && npm run typecheck && npm run build`。
 
 ## 📜 更新记录
+
+#### v0.2.3
+
+- 新增管理员「成员记忆」页：查看成员个人作用域的计数与状态，并可停用或清空；查看成员记忆正文需开启配置 `api_admin_view_member_memories`（默认关闭）。
+- 修复管理员群记忆页部分群标识被重复编码、导致无法打开的问题。
+- 导出只在浏览器内生成 JSON，不再写入服务器文件；升级时自动清理废弃的旧导出表。
+- 修复若干可靠性与安全问题：绑定失败时的回滚、Windows 首次创建锁文件的竞态、WebUI 一次性确认的操作类型校验。
 
 #### v0.2.2
 
