@@ -15,6 +15,8 @@ const busy = ref(false);
 const error = ref("");
 const clearOpen = ref(false);
 const clearTarget = ref<MemberItem | null>(null);
+const disableOpen = ref(false);
+const disableTarget = ref<MemberItem | null>(null);
 
 const canView = computed(() => Boolean(state.capabilities?.view_member_memories));
 const selected = computed(
@@ -73,18 +75,27 @@ async function pick(item: MemberItem): Promise<void> {
   await loadDetail(item.user_key);
 }
 
-async function disableMember(item: MemberItem): Promise<void> {
+function askDisable(item: MemberItem): void {
+  disableTarget.value = item;
+  disableOpen.value = true;
+}
+
+async function confirmDisable(): Promise<void> {
+  if (!disableTarget.value) return;
+  const target = disableTarget.value;
   busy.value = true;
   error.value = "";
   try {
-    const result = await api.adminMemberDisable(item.user_key);
+    const result = await api.adminMemberDisable(target.user_key);
     const failures = Array.isArray(result.failures) ? result.failures : [];
+    disableOpen.value = false;
+    disableTarget.value = null;
     if (failures.length) {
       notify("已停用，但文件清理未完成，请稍后重试", "warning");
     } else {
       notify("已停用该成员的个人记忆");
     }
-    await loadMembers(item.user_key);
+    await loadMembers(target.user_key);
   } catch (err) {
     error.value = String(err);
   } finally {
@@ -222,7 +233,7 @@ watch(
                   size="small"
                   variant="tonal"
                   :disabled="busy"
-                  @click="disableMember(selected)"
+                  @click="askDisable(selected)"
                 >
                   停用该成员
                 </v-btn>
@@ -308,6 +319,25 @@ watch(
         </v-col>
       </v-row>
     </template>
+
+    <v-dialog v-model="disableOpen" max-width="460">
+      <v-card class="dialog-card">
+        <div class="dialog-head">
+          <span class="section-mark danger"><AppIcon name="lock" :size="16" /></span>
+          <div>
+            <div class="dialog-title">停用这个成员的个人记忆？</div>
+            <div class="dialog-sub">
+              会停止该成员的记录与注入，并清理待处理事件与个人上下文，不影响群记忆。
+            </div>
+          </div>
+        </div>
+        <div v-if="disableTarget" class="delete-preview">{{ disableTarget.user_key }}</div>
+        <div class="dialog-actions">
+          <v-btn variant="text" @click="disableOpen = false">先留着</v-btn>
+          <v-btn color="error" :loading="busy" @click="confirmDisable">确认停用</v-btn>
+        </div>
+      </v-card>
+    </v-dialog>
 
     <v-dialog v-model="clearOpen" max-width="460">
       <v-card class="dialog-card">

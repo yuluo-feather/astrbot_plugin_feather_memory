@@ -411,6 +411,7 @@ def test_admin_member_governance_and_view_gate(active_service):
     assert status == "ok"
     assert payload["data"]["view_member_memories"] is False
     assert "admin.member.clear" in payload["data"]["nonce_required"]
+    assert "admin.member.disable" in payload["data"]["nonce_required"]
     status, payload = admin.call(admin.api.h_admin_members)
     assert status == "ok"
     items = {item["user_key"]: item for item in payload["data"]["items"]}
@@ -450,13 +451,36 @@ def test_admin_member_governance_and_view_gate(active_service):
         body={"csrf_token": blocked.csrf("root")})
     assert status == 403
 
-    status, payload = viewer.call(
+    # 停用需要一次性 nonce：缺 nonce 或 target 不匹配都拒绝。
+    status, _ = viewer.call(
         viewer.api.h_admin_member_disable, OTHER,
         body={"csrf_token": token})
+    assert status == 403
+    status, payload = viewer.call(
+        viewer.api.h_nonce,
+        body={"action": "admin.member.disable", "target": USER,
+              "csrf_token": token})
+    wrong_nonce = payload["data"]["nonce"]
+    status, _ = viewer.call(
+        viewer.api.h_admin_member_disable, OTHER,
+        body={"csrf_token": token, "nonce": wrong_nonce})
+    assert status == 403
+    status, payload = viewer.call(
+        viewer.api.h_nonce,
+        body={"action": "admin.member.disable", "target": OTHER,
+              "csrf_token": token})
+    nonce = payload["data"]["nonce"]
+    status, payload = viewer.call(
+        viewer.api.h_admin_member_disable, OTHER,
+        body={"csrf_token": token, "nonce": nonce})
     assert status == "ok", payload
     assert payload["data"]["disabled"] is True
     assert payload["data"]["failures"] == []
     assert service.user_state(OTHER)["enabled"] == 0
+    status, _ = viewer.call(
+        viewer.api.h_admin_member_disable, OTHER,
+        body={"csrf_token": token, "nonce": nonce})
+    assert status == 403
 
     status, _ = viewer.call(
         viewer.api.h_admin_member_clear, USER, body={"csrf_token": token})

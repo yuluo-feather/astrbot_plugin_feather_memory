@@ -154,8 +154,12 @@ export const api = {
     apiGet(`v1/admin/members/${key}/topics`) as Promise<{ items: TopicItem[] }>,
   adminMemberTags: (key: string) =>
     apiGet(`v1/admin/members/${key}/tags`) as Promise<{ items: TagItem[] }>,
-  adminMemberDisable: (key: string) =>
-    write(`v1/admin/members/${key}/disable`) as Promise<Record<string, unknown>>,
+  adminMemberDisable: async (key: string) => {
+    const nonce = await requestNonce("admin.member.disable", key);
+    return write(`v1/admin/members/${key}/disable`, {
+      nonce,
+    }) as Promise<Record<string, unknown>>;
+  },
   adminMemberClear: async (key: string) => {
     const nonce = await requestNonce("admin.member.clear", key);
     return write(`v1/admin/members/${key}/clear`, {

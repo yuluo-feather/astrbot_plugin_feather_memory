@@ -15,7 +15,12 @@ from ..app.webui_security import WebUIError, WebUISecurity
 from ..core.identity import is_valid_group_key
 from .host import PLUGIN_NAME, logger
 
-NONCE_ACTIONS = ("me.memory.delete", "admin.group.clear", "admin.member.clear")
+NONCE_ACTIONS = (
+    "me.memory.delete",
+    "admin.group.clear",
+    "admin.member.clear",
+    "admin.member.disable",
+)
 
 
 def _required_text(value: object, name: str, *, limit: int = 256) -> str:
@@ -545,6 +550,9 @@ class FeatherMemoryWebApi:
             body = await self._body()
             self._require_csrf(username, body)
             key = self._require_member(user_key)
+            self._security.consume_nonce(
+                username, action="admin.member.disable", target=key,
+                nonce=body.get("nonce"))
             result = self._service.admin_disable_member(key)
             if result is None:
                 raise WebUIError(404, "NotFound", "member not found")
