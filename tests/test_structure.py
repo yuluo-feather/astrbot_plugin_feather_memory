@@ -96,7 +96,8 @@ def test_entry_module_exposes_plugin() -> None:
 
 def test_metadata_dependency_and_view() -> None:
     metadata = (ROOT / "metadata.yaml").read_text("utf-8")
-    assert 'version: "0.2.3"' in metadata
+    versions = re.findall(r'^version:\s*["\']?([\w.\-]+)["\']?\s*$', metadata, re.M)
+    assert versions == ["0.2.3"]
     assert "category: utility" in metadata
     assert "astrbot_version: \">=4.30.4,<5\"" in metadata
     assert "羽落/astrbot_plugin_star_feather: \">=0.12.0,<1\"" in metadata
